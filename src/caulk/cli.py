@@ -22,12 +22,15 @@ from caulk import __version__
 from caulk.config import CaulkConfig, write_default_config
 from caulk.history.git import is_git_installed, is_git_repo, parse_blob_size, validate_git_ref
 from caulk.history.scanner import GitHistoryScanner
+from caulk.logs.analyzer import LogAnalyzer
 from caulk.models import FindingCategory, ScanResult, Severity
 from caulk.reporting.json_report import generate_json_report, write_json_report
 from caulk.reporting.sarif import generate_sarif_report, write_sarif_report
 from caulk.reporting.terminal import render_terminal_report
 from caulk.rules.registry import registry
 from caulk.scanner import CaulkScanner
+from caulk.web.safety import UnsafeTargetError
+from caulk.web.scanner import WebScanConfig, WebSecurityScanner
 
 # Standard Exit Codes
 EXIT_SUCCESS_CLEAN = 0
@@ -55,6 +58,20 @@ history_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(history_app, name="history")
+
+web_app = typer.Typer(
+    name="web",
+    help="Inspect live HTTP/HTTPS endpoints for security misconfigurations.",
+    no_args_is_help=True,
+)
+app.add_typer(web_app, name="web")
+
+logs_app = typer.Typer(
+    name="logs",
+    help="Analyze web server access and error logs offline for suspicious indicators.",
+    no_args_is_help=True,
+)
+app.add_typer(logs_app, name="logs")
 
 console = Console()
 err_console = Console(stderr=True)
@@ -549,6 +566,136 @@ def history_scan_command(
         if not no_progress and format == OutputFormat.TEXT and sys.stderr.isatty():
             sys.stderr.write("\r" + " " * 70 + "\r")
             sys.stderr.flush()
+
+    _emit_report_and_exit(
+        result=result,
+        format=format,
+        output=output,
+        fail_threshold=fail_threshold,
+        announce_saved=False,
+    )
+
+
+@web_app.command("scan")
+def web_scan(
+    url: Annotated[
+        str,
+        typer.Argument(help="Target http:// or https:// URL to inspect."),
+    ],
+    format: Annotated[
+        OutputFormat,
+        typer.Option("--format", "-f", help="Report output format."),
+    ] = OutputFormat.TEXT,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Write report output to a file."),
+    ] = None,
+    threshold: Annotated[
+        str,
+        typer.Option(
+            "--severity-threshold",
+            "-s",
+            help="Minimum severity level that causes a failing exit code (CRITICAL, HIGH, MEDIUM, LOW, INFO).",
+        ),
+    ] = "HIGH",
+    max_pages: Annotated[
+        int,
+        typer.Option("--max-pages", min=1, max=200, help="Maximum same-origin pages to crawl."),
+    ] = 25,
+    max_depth: Annotated[
+        int,
+        typer.Option(
+            "--max-depth", min=0, max=10, help="Maximum link crawl depth from target URL."
+        ),
+    ] = 2,
+    timeout: Annotated[
+        float,
+        typer.Option(
+            "--timeout", min=0.5, max=60.0, help="Connection and read timeout in seconds."
+        ),
+    ] = 10.0,
+    rate_limit: Annotated[
+        float,
+        typer.Option(
+            "--rate-limit",
+            min=0.0,
+            max=100.0,
+            help="Maximum requests per second (0 disables rate-limit delay).",
+        ),
+    ] = 5.0,
+) -> None:
+    """Inspect a website URL for HTTP, TLS, and browser-facing security issues."""
+    try:
+        fail_threshold = Severity.from_string(threshold)
+    except ValueError as err:
+        err_console.print(f"[bold red]Error:[/bold red] {err}")
+        raise typer.Exit(code=EXIT_USAGE_ERROR) from err
+
+    cfg = WebScanConfig(
+        max_pages=max_pages,
+        max_depth=max_depth,
+        timeout=timeout,
+        rate_limit=rate_limit,
+    )
+    scanner = WebSecurityScanner(config=cfg)
+    try:
+        result = scanner.scan(url)
+    except UnsafeTargetError as err:
+        err_console.print(f"[bold red]Blocked Unsafe Target:[/bold red] {err}")
+        raise typer.Exit(code=EXIT_USAGE_ERROR) from err
+    except Exception as err:
+        err_console.print(f"[bold red]Web Inspector Execution Error:[/bold red] {err}")
+        raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
+
+    _emit_report_and_exit(
+        result=result,
+        format=format,
+        output=output,
+        fail_threshold=fail_threshold,
+        announce_saved=False,
+    )
+
+
+@logs_app.command("analyze")
+def logs_analyze(
+    file: Annotated[
+        Path,
+        typer.Argument(help="Path to Nginx or Apache access/error log file."),
+    ],
+    format: Annotated[
+        OutputFormat,
+        typer.Option("--format", "-f", help="Report output format."),
+    ] = OutputFormat.TEXT,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Write report output to a file."),
+    ] = None,
+    threshold: Annotated[
+        str,
+        typer.Option(
+            "--severity-threshold",
+            "-s",
+            help="Minimum severity level that causes a failing exit code (CRITICAL, HIGH, MEDIUM, LOW, INFO).",
+        ),
+    ] = "HIGH",
+) -> None:
+    """Analyze Nginx or Apache access/error logs offline for suspicious indicators."""
+    try:
+        fail_threshold = Severity.from_string(threshold)
+    except ValueError as err:
+        err_console.print(f"[bold red]Error:[/bold red] {err}")
+        raise typer.Exit(code=EXIT_USAGE_ERROR) from err
+
+    if not file.exists() or not file.is_file():
+        err_console.print(f"[bold red]Error:[/bold red] Log file not found: {file}")
+        raise typer.Exit(code=EXIT_USAGE_ERROR)
+
+    analyzer = LogAnalyzer()
+    try:
+        result = analyzer.analyze_file(file)
+    except Exception as err:
+        err_console.print(f"[bold red]Log Analyzer Execution Error:[/bold red] {err}")
+        raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
 
     _emit_report_and_exit(
         result=result,

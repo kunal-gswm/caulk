@@ -69,3 +69,15 @@ Caulk treats all scanned repositories, directory structures, filenames, manifest
 2. **Clean Scan Disclaimer:** A clean scan indicates that no issues matched Caulk's active deterministic rules. **A clean scan does not prove an application is secure.**
 3. **OS-Level Permissions:** Caulk operates within the permissions of the user executing the CLI. It should not be executed with elevated privileges (e.g. `sudo` or Administrator) when inspecting untrusted repositories.
 4. **Unreachable Git Objects & Remote Refs:** Git history scanning inspects commits reachable from local refs (branches, tags, HEAD). Unreachable loose objects, unreferenced reflog entries, and remote branches that have not been fetched into local refs are not inspected.
+
+---
+
+## 5. Web Security Inspector Safeguards (v0.5.0)
+
+| Attack Vector | Realistic Impact | Caulk Mitigation |
+| :--- | :--- | :--- |
+| **SSRF / Internal Network Probing** | Malicious URLs or redirects target `127.0.0.1`, RFC1918 networks, `100.64.0.0/10`, IPv6 ULA/loopback, IPv4-mapped IPv6 (`::ffff:127.0.0.1`), or cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`). | `caulk.web.safety.authorize_target_url()` and `validate_ip_address()` reject non-`http`/`https` schemes, embedded userinfo, local hostnames, and all non-public or metadata IP ranges before any socket is opened. |
+| **DNS Rebinding (TOCTOU)** | A hostname initially resolves to a public IP during validation and rebinds to `127.0.0.1` on connection. | `resolve_and_validate_host()` validates every returned IP in `getaddrinfo()`. `SafeHttpClient` pins the connection directly to the pre-validated IP (`_PinnedHTTPConnection` / `_PinnedHTTPSConnection`) while preserving `Host` and TLS SNI, eliminating secondary DNS lookups. |
+| **Malicious Open Redirects** | An external endpoint responds with `302 Location: http://169.254.169.254/...` or `file:///etc/passwd`. | Automatic redirect following is disabled. Each redirect hop is manually re-validated via `authorize_target_url()` and `resolve_and_validate_host()`, bounded by `max_redirects`. |
+| **Destructive Actions & Form Abuse** | Crawler submits state-changing forms or sends `POST`/`DELETE` requests. | Only `GET` and `HEAD` HTTP methods are permitted; forms are never submitted. |
+| **Cookie & Token Leakage in Reports** | `Set-Cookie` headers or query tokens (`?token=...`) captured during web or log inspection expose live sessions. | `redact_cookie_header()` masks cookie values (`name=[REDACTED]`) while retaining flags; `redact_url()` masks userinfo and sensitive query parameter values. |

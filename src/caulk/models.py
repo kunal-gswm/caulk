@@ -91,6 +91,8 @@ class FindingCategory(StrEnum):
     CONFIGURATION = "CONFIGURATION"
     DEPENDENCY = "DEPENDENCY"
     SAST = "SAST"
+    WEB = "WEB"
+    LOGS = "LOGS"
 
     @classmethod
     def from_string(cls, value: str) -> FindingCategory:
@@ -164,6 +166,7 @@ class Finding:
     commit_timestamp: str | None = None
     commit_author: str | None = None
     commit_subject: str | None = None
+    classification: str | None = None
 
     @property
     def is_historical(self) -> bool:
@@ -187,7 +190,7 @@ class Finding:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert finding to JSON-serializable dictionary."""
-        return {
+        data: dict[str, Any] = {
             "rule_id": self.rule_id,
             "title": self.title,
             "description": self.description,
@@ -208,6 +211,9 @@ class Finding:
             "commit_author": self.commit_author,
             "commit_subject": self.commit_subject,
         }
+        if self.classification is not None:
+            data["classification"] = self.classification
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Finding:
@@ -232,6 +238,7 @@ class Finding:
             commit_timestamp=data.get("commit_timestamp"),
             commit_author=data.get("commit_author"),
             commit_subject=data.get("commit_subject"),
+            classification=data.get("classification"),
         )
 
 

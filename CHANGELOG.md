@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.5.0] - 2026-12-16
+
+### Added
+- **Web Security Inspector (`caulk-security web scan <URL>`):**
+  - Passive, bounded HTTP & TLS inspection (`WEB001`–`WEB014`): HTTPS enforcement, HTTP-to-HTTPS redirect checks, redirect downgrade detection, TLS certificate validity/expiry, deprecated TLSv1/1.1 probing, security headers (`Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Resource-Policy`), server version disclosure, and 5xx/stack-trace status analysis.
+  - Browser-facing security checks (`WEB015`–`WEB022`): redacted `Set-Cookie` (`Secure`/`HttpOnly`/`SameSite`) checks, active/passive mixed-content detection, CORS wildcard/reflection checks, directory listings, signature-verified exposed files (`/.env`, `/.git/HEAD`, `/.git/config`, `/config.json`), `security.txt`, `robots.txt`, and public `.js.map` source maps.
+  - Bounded same-origin BFS crawler (`max_pages`, `max_depth`, canonical URL deduplication, content-type filtering, rate limiting).
+  - Security architecture safeguards: target authorization, SSRF/private/loopback/metadata IP blocking, pin-on-resolve DNS rebinding protection, manual redirect validation, read-only `GET`/`HEAD` methods, and cookie/URL credential redaction.
+- **Offline Log Analyzer (`caulk-security logs analyze <FILE>`):**
+  - Streaming parser and offline indicator detector (`LOG001`–`LOG007`) for Nginx and Apache access and error logs, identifying repeated suspicious requests, high 401/403/404/5xx rates, traversal probes, SQLi-like patterns, unusual methods, scanner User-Agents, and auth failures with `classification="suspicious_indicator"`.
+- **Reporting & Model Extensions:** Added `FindingCategory.WEB`, `FindingCategory.LOGS`, and optional `Finding.classification` (`verified_vulnerability`, `configuration_weakness`, `suspicious_indicator`) across Text, JSON, and SARIF 2.1.0 outputs.
+
+---
+
 ## [0.4.0] - 2026-12-16
 
 ### Added

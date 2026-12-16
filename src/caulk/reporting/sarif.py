@@ -42,12 +42,12 @@ def generate_sarif_report(result: ScanResult, indent: int = 2) -> str:
                 },
             }
 
-        physical_loc: dict[str, Any] = {
-            "artifactLocation": {
-                "uri": finding.file_path or ".",
-                "uriBaseId": "%SRCROOT%",
-            }
+        artifact_loc: dict[str, Any] = {
+            "uri": finding.file_path or ".",
         }
+        if not (finding.file_path or "").startswith(("http://", "https://")):
+            artifact_loc["uriBaseId"] = "%SRCROOT%"
+        physical_loc: dict[str, Any] = {"artifactLocation": artifact_loc}
         if finding.line_number is not None and finding.line_number > 0:
             physical_loc["region"] = {"startLine": finding.line_number}
 
@@ -67,12 +67,16 @@ def generate_sarif_report(result: ScanResult, indent: int = 2) -> str:
             }
         )
 
+    notifications: list[dict[str, Any]] = [
+        {"level": "error", "message": {"text": err}} for err in result.errors
+    ]
+    for note in result.summary.checks_not_performed:
+        notifications.append({"level": "note", "message": {"text": note}})
+
     invocations: list[dict[str, Any]] = [
         {
             "executionSuccessful": result.summary.is_complete,
-            "toolExecutionNotifications": [
-                {"level": "error", "message": {"text": err}} for err in result.errors
-            ],
+            "toolExecutionNotifications": notifications,
         }
     ]
 

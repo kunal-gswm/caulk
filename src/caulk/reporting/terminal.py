@@ -77,6 +77,21 @@ def render_terminal_report(result: ScanResult, console: Console | None = None) -
         if result.summary.refs_scanned:
             refs_str = ", ".join(result.summary.refs_scanned)
             con.print(f"[dim]Refs inspected:[/dim] [bold cyan]{refs_str}[/bold cyan]")
+    elif result.summary.scan_mode == "web":
+        scope = result.summary.scan_scope
+        con.print(
+            f"[dim]Pages inspected:[/dim] [bold]{scope.get('pages_inspected', result.summary.files_scanned)}[/bold]  "
+            f"[dim]Requests made:[/dim] [bold]{scope.get('requests_made', 0)}[/bold]  "
+            f"[dim]TLS inspected:[/dim] [bold cyan]{scope.get('tls_inspected', False)}[/bold cyan]  "
+            f"[dim]Duration:[/dim] [bold]{result.summary.duration_seconds}s[/bold]"
+        )
+    elif result.summary.scan_mode == "logs":
+        scope = result.summary.scan_scope
+        con.print(
+            f"[dim]Log entries parsed:[/dim] [bold]{scope.get('parsed_entries', 0)}[/bold]  "
+            f"[dim]Unparsed lines:[/dim] [bold]{scope.get('unparsed_lines', 0)}[/bold]  "
+            f"[dim]Duration:[/dim] [bold]{result.summary.duration_seconds}s[/bold]"
+        )
     else:
         ecosystems_str = ", ".join(result.summary.ecosystems_detected) or "generic"
         con.print(
@@ -180,6 +195,9 @@ def _render_finding_card(con: Console, index: int, finding: Finding) -> None:
     # 1. Where
     body_text.append("Where: ", style="bold cyan")
     body_text.append(f"{location}\n", style="yellow")
+    if finding.classification:
+        body_text.append("Class: ", style="bold cyan")
+        body_text.append(f"{finding.classification}\n", style="magenta")
 
     # Commit metadata for historical findings
     if finding.commit_sha:

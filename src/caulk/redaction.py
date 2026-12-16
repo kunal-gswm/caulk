@@ -174,3 +174,73 @@ def sanitize_evidence(evidence: str) -> str:
     lines = cleaned.splitlines()
     sanitized_lines = [redact_line(ln) for ln in lines]
     return "\n".join(sanitized_lines)
+
+
+_SENSITIVE_QUERY_KEYS = frozenset(
+    {
+        "token",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "auth",
+        "apikey",
+        "api_key",
+        "key",
+        "secret",
+        "client_secret",
+        "password",
+        "passwd",
+        "session",
+        "sessionid",
+        "sid",
+        "jwt",
+        "sig",
+        "signature",
+        "code",
+        "credential",
+    }
+)
+
+
+def redact_cookie_header(header_value: str) -> str:
+    """Mask the secret value in a Set-Cookie header while keeping cookie name and flags."""
+    parts = [part.strip() for part in header_value.split(";") if part.strip()]
+    if not parts:
+        return ""
+    name_val = parts[0]
+    if "=" in name_val:
+        name, _ = name_val.split("=", 1)
+        redacted_head = f"{name.strip()}=[REDACTED]"
+    else:
+        redacted_head = "[REDACTED]"
+    if len(parts) == 1:
+        return redacted_head
+    return "; ".join([redacted_head, *parts[1:]])
+
+
+def redact_url(url: str) -> str:
+    """Redact credentials and sensitive query parameter values in a URL."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return redact_line(url)
+
+    netloc = parsed.netloc
+    if "@" in netloc:
+        _, host_part = netloc.rsplit("@", 1)
+        netloc = f"[REDACTED]@{host_part}"
+
+    query = parsed.query
+    if query:
+        pairs = parse_qsl(query, keep_blank_values=True)
+        redacted_pairs: list[tuple[str, str]] = []
+        for k, v in pairs:
+            if k.strip().lower() in _SENSITIVE_QUERY_KEYS and v:
+                redacted_pairs.append((k, "[REDACTED]"))
+            else:
+                redacted_pairs.append((k, redact_line(v)))
+        query = urlencode(redacted_pairs)
+
+    return redact_line(urlunsplit((parsed.scheme, netloc, parsed.path, query, "")))

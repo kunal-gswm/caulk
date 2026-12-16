@@ -98,3 +98,48 @@ The following capabilities are architected for upcoming releases and will be add
 3. **Targeted Semantic AST Checks:**
    - Server-Side Request Forgery (SSRF) heuristics on unchecked URL fetching.
    - Insecure deserialization checks (`pickle.loads`, `yaml.load` with unsafe loaders).
+
+---
+
+## 7. Web Security Inspector Rules (`WEB001`–`WEB022`)
+
+| Rule ID | Title | Severity | Classification |
+| :--- | :--- | :---: | :--- |
+| `WEB001` | Site Served Over Unencrypted HTTP | `HIGH` | `verified_vulnerability` |
+| `WEB002` | HTTP Counterpart Does Not Redirect to HTTPS | `MEDIUM` | `configuration_weakness` |
+| `WEB003` | Redirect Downgrade / Excessive Redirect Chain | `HIGH`/`LOW` | `verified_vulnerability` / `configuration_weakness` |
+| `WEB004` | Invalid, Untrusted, Expired, or Expiring TLS Certificate | `CRITICAL`/`MEDIUM` | `verified_vulnerability` / `configuration_weakness` |
+| `WEB005` | Deprecated TLS Protocol Version (`TLSv1` / `TLSv1.1`) | `HIGH` | `configuration_weakness` |
+| `WEB006` | Missing or Weak `Strict-Transport-Security` (HSTS) | `MEDIUM`/`LOW` | `configuration_weakness` |
+| `WEB007` | Missing or Permissive `Content-Security-Policy` (CSP) | `MEDIUM`/`LOW` | `configuration_weakness` |
+| `WEB008` | Missing Clickjacking Protection (`X-Frame-Options` / `frame-ancestors`) | `MEDIUM` | `configuration_weakness` |
+| `WEB009` | Missing or Invalid `X-Content-Type-Options` | `LOW` | `configuration_weakness` |
+| `WEB010` | Missing or Unsafe `Referrer-Policy` | `LOW` | `configuration_weakness` |
+| `WEB011` | Missing `Permissions-Policy` | `INFO` | `configuration_weakness` |
+| `WEB012` | Missing `Cross-Origin-Resource-Policy` | `INFO` | `configuration_weakness` |
+| `WEB013` | Server Software Version Disclosed in Headers | `LOW` | `configuration_weakness` |
+| `WEB014` | Server Error Response (`5xx`) / Stack Trace Indicator | `HIGH`/`MEDIUM` | `configuration_weakness` |
+| `WEB015` | Insecure Cookie Configuration (`Secure`/`HttpOnly`/`SameSite`) | `HIGH`/`MEDIUM` | `configuration_weakness` |
+| `WEB016` | Active or Passive Mixed Content on HTTPS Page | `HIGH`/`MEDIUM` | `verified_vulnerability` / `configuration_weakness` |
+| `WEB017` | Permissive Wildcard or Reflected CORS Configuration | `HIGH`/`LOW` | `verified_vulnerability` / `configuration_weakness` |
+| `WEB018` | Public Directory Listing Enabled | `MEDIUM` | `configuration_weakness` |
+| `WEB019` | Publicly Exposed Config/Metadata File (`/.env`, `/.git/*`, `/config.json`) | `CRITICAL`–`MEDIUM` | `verified_vulnerability` |
+| `WEB020` | Missing `security.txt` Disclosure Policy | `INFO` | `configuration_weakness` |
+| `WEB021` | Sensitive Paths Listed in `robots.txt` | `INFO` | `configuration_weakness` |
+| `WEB022` | Public JavaScript Source Map Exposed (`.js.map`) | `LOW` | `configuration_weakness` |
+
+**Web Inspector Limitations:** The inspector performs unauthenticated, read-only (`GET`/`HEAD`) same-origin checks within configured page/depth/rate budgets. It cannot inspect authenticated flows, server source code, or server logs from a URL alone.
+
+---
+
+## 8. Offline Log Analyzer Rules (`LOG001`–`LOG007`)
+
+All log findings apply to user-supplied Nginx/Apache access and error logs and are classified as `suspicious_indicator` (a suspicious request in a log does not by itself prove exploitation):
+
+- `LOG001`: Repeated suspicious requests from a single client IP (`HIGH`).
+- `LOG002`: High rates of HTTP `401`/`403`/`404`/`5xx` responses (`MEDIUM`).
+- `LOG003`: Path traversal probe patterns (`../`, `%2e%2e`, `/etc/passwd`, `win.ini`) (`MEDIUM`).
+- `LOG004`: SQL injection-like request patterns (`UNION SELECT`, `' OR 1=1`, `SLEEP(`) (`MEDIUM`).
+- `LOG005`: Unusual HTTP methods (`TRACE`, `TRACK`, `CONNECT`, `DEBUG`, `PROPFIND`) (`LOW`).
+- `LOG006`: Automated scanner User-Agents (`sqlmap`, `nikto`, `gobuster`, `nuclei`, etc.) (`LOW`).
+- `LOG007`: Repeated authentication failures across access or error logs (`HIGH`).

@@ -278,7 +278,7 @@ Generates a starter `.caulk.toml` configuration file with safe default exclusion
 ## 5. Sample Output
 
 ```
-╭─────────────────────────────────── CAULK v0.4.0 ───────────────────────────────────╮
+╭─────────────────────────────────── CAULK v0.5.0 ───────────────────────────────────╮
 │ Scanning target: E:/my-project                                                     │
 ╰────────────────────────────────────────────────────────────────────────────────────╯
 Files inspected: 42  Files skipped: 8  Ecosystems: python, docker  Duration: 0.12s
@@ -517,6 +517,24 @@ jobs:
           name: caulk-security-report
           path: ${{ steps.caulk.outputs.report-path }}
 ```
+
+### Web Security Inspector & Offline Log Analysis (v0.5.0)
+
+Caulk also includes a bounded, SSRF-protected URL security inspector and an offline Nginx/Apache log analyzer:
+
+```bash
+# Inspect a live HTTP/HTTPS endpoint for TLS, header, cookie, CORS, and exposure issues
+caulk-security web scan https://example.com --max-pages 25 --max-depth 2 --timeout 10 --rate-limit 5 --format text
+
+# Emit SARIF 2.1.0 or JSON from a web inspection
+caulk-security web scan https://example.com --format sarif --output web-results.sarif
+
+# Analyze user-provided Nginx or Apache access/error logs offline for suspicious indicators
+caulk-security logs analyze /path/to/access.log --format json
+```
+
+> [!NOTE]
+> `web scan` enforces SSRF protection (blocking private, loopback, and cloud metadata IPs), DNS rebinding pin-on-resolve, redirect destination validation, read-only `GET`/`HEAD` requests, and automatic cookie/token redaction. `logs analyze` runs strictly offline on user-provided log files and classifies matches as `suspicious_indicator`.
 
 ---
 

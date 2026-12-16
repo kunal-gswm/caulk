@@ -236,3 +236,20 @@ flowchart TD
 The CLI, rule engine, discovery walker, and reporting layers are strictly decoupled:
 - All business logic lives in `caulk.scanner.CaulkScanner`, `caulk.discovery`, and `caulk.models`.
 - A future desktop GUI (e.g., PySide / Electron wrapper) or CI integration imports `CaulkScanner` directly or consumes standard JSON reports without code duplication.
+
+---
+
+## 7. Web Security Inspector & Offline Log Analyzer (v0.5.0)
+
+Caulk v0.5.0 introduces two independent assessment pipelines alongside the source-code scanner while reusing `caulk.models` (`Finding`, `ScanResult`, `ScanSummary`), `caulk.redaction`, and `caulk.reporting` (Text, JSON, SARIF):
+
+1. **Web Security Inspector (`src/caulk/web/`):**
+   - `safety.py`: Target URL authorization, SSRF/loopback/private/cloud-metadata IP blocking, pin-on-resolve DNS rebinding mitigation (`_PinnedHTTPConnection` / `_PinnedHTTPSConnection`), manual redirect-hop validation, strict timeouts, request budgets, rate limiting, and read-only `GET`/`HEAD` enforcement.
+   - `http_tls.py`: HTTPS enforcement (`WEB001`), HTTP-to-HTTPS redirect checks (`WEB002`), redirect chain downgrade inspection (`WEB003`), TLS certificate validity/expiry (`WEB004`), legacy TLS protocol probes (`WEB005`), security headers (`WEB006`–`WEB012`), server version disclosure (`WEB013`), and 5xx status/traceback analysis (`WEB014`).
+   - `browser_checks.py`: Redacted `Set-Cookie` flag checks (`WEB015`), mixed-content HTML inspection (`WEB016`), CORS reflection/wildcard checks (`WEB017`), directory listing checks (`WEB018`), signature-verified exposed metadata files (`WEB019`), `security.txt` (`WEB020`), `robots.txt` (`WEB021`), and public `.js.map` source maps (`WEB022`).
+   - `crawler.py`: Bounded BFS same-origin crawler with canonical URL deduplication, content-type filtering, `max_pages`, and `max_depth`.
+   - `scanner.py`: `WebSecurityScanner` orchestrator emitting `ScanResult` with `scan_mode="web"`.
+
+2. **Offline Log Analyzer (`src/caulk/logs/`):**
+   - `parser.py`: Streaming parser for Nginx access logs, Apache access logs, Nginx error logs, and Apache error logs.
+   - `analyzer.py`: Offline pattern detector (`LOG001`–`LOG007`) producing findings explicitly classified as `suspicious_indicator` with redacted query parameters and `scan_mode="logs"`.
