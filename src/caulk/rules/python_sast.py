@@ -348,11 +348,10 @@ def is_expr_tainted(
                     )
                 ):
                     return True
-            elif attr in ("get", "getlist", "pop"):
-                if is_expr_tainted(
-                    expr.func.value, tainted_vars, request_names, argv_names, module_aliases
-                ):
-                    return True
+            elif attr in ("get", "getlist", "pop") and is_expr_tainted(
+                expr.func.value, tainted_vars, request_names, argv_names, module_aliases
+            ):
+                return True
 
         # str(x) call
         if (
