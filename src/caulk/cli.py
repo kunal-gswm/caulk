@@ -22,10 +22,11 @@ from caulk import __version__
 from caulk.config import CaulkConfig, write_default_config
 from caulk.history.git import is_git_installed, is_git_repo, parse_blob_size, validate_git_ref
 from caulk.history.scanner import GitHistoryScanner
-from caulk.models import FindingCategory, Severity
+from caulk.models import FindingCategory, ScanResult, Severity
 from caulk.reporting.json_report import generate_json_report, write_json_report
+from caulk.reporting.sarif import generate_sarif_report, write_sarif_report
 from caulk.reporting.terminal import render_terminal_report
-from caulk.rules import registry
+from caulk.rules.registry import registry
 from caulk.scanner import CaulkScanner
 
 # Standard Exit Codes
@@ -59,9 +60,61 @@ console = Console()
 err_console = Console(stderr=True)
 
 
+def _emit_report_and_exit(
+    result: ScanResult,
+    format: OutputFormat,
+    output: Path | None,
+    fail_threshold: Severity,
+    *,
+    announce_saved: bool = True,
+) -> None:
+    """Emit scan report in requested format and exit with deterministic code."""
+    if format == OutputFormat.JSON:
+        json_str = generate_json_report(result)
+        if output:
+            try:
+                write_json_report(result, output)
+            except Exception as err:
+                err_console.print(f"[bold red]Error writing output file:[/bold red] {err}")
+                raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
+        else:
+            sys.stdout.write(json_str + "\n")
+            sys.stdout.flush()
+    elif format == OutputFormat.SARIF:
+        sarif_str = generate_sarif_report(result)
+        if output:
+            try:
+                write_sarif_report(result, output)
+            except Exception as err:
+                err_console.print(f"[bold red]Error writing output file:[/bold red] {err}")
+                raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
+        else:
+            sys.stdout.write(sarif_str + "\n")
+            sys.stdout.flush()
+    else:
+        render_terminal_report(result, console=console)
+        if output:
+            try:
+                write_json_report(result, output)
+                if announce_saved:
+                    console.print(f"[green]Report saved to:[/green] {output}")
+            except Exception as err:
+                err_console.print(f"[bold red]Error writing output file:[/bold red] {err}")
+                raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
+
+    if result.has_findings_above(fail_threshold):
+        raise typer.Exit(code=EXIT_FINDINGS_BREACH_THRESHOLD)
+
+    if not result.summary.is_complete or result.errors:
+        raise typer.Exit(code=EXIT_EXECUTION_ERROR)
+
+    raise typer.Exit(code=EXIT_SUCCESS_CLEAN)
+
+
 class OutputFormat(StrEnum):
     TEXT = "text"
     JSON = "json"
+    SARIF = "sarif"
 
 
 def version_callback(value: bool) -> None:
@@ -221,37 +274,14 @@ def scan_command(
         err_console.print(f"[bold red]Scanner Execution Error:[/bold red] {err}")
         raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
 
-    # 5. Output reporting
-    if format == OutputFormat.JSON:
-        json_str = generate_json_report(result)
-        if output:
-            try:
-                write_json_report(result, output)
-            except Exception as err:
-                err_console.print(f"[bold red]Error writing output file:[/bold red] {err}")
-                raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
-        else:
-            sys.stdout.write(json_str + "\n")
-            sys.stdout.flush()
-    else:
-        render_terminal_report(result, console=console)
-        if output:
-            try:
-                write_json_report(result, output)
-                console.print(f"[green]Report saved to:[/green] {output}")
-            except Exception as err:
-                err_console.print(f"[bold red]Error writing output file:[/bold red] {err}")
-                raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
-
-    # 6. Exit code logic
-    breach = result.has_findings_above(caulk_config.fail_threshold)
-    if breach:
-        raise typer.Exit(code=EXIT_FINDINGS_BREACH_THRESHOLD)
-
-    if not result.summary.is_complete or result.errors:
-        raise typer.Exit(code=EXIT_EXECUTION_ERROR)
-
-    raise typer.Exit(code=EXIT_SUCCESS_CLEAN)
+    # 5. Output reporting & exit code logic
+    _emit_report_and_exit(
+        result=result,
+        format=format,
+        output=output,
+        fail_threshold=caulk_config.fail_threshold,
+        announce_saved=True,
+    )
 
 
 @rules_app.command(name="list")
@@ -384,13 +414,21 @@ def history_scan_command(
         ),
     ] = None,
     threshold: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--severity-threshold",
             "-s",
             help="Severity threshold to trigger non-zero exit code (CRITICAL, HIGH, MEDIUM, LOW, INFO).",
         ),
-    ] = "LOW",
+    ] = None,
+    config: Annotated[
+        Path | None,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to .caulk.toml configuration file.",
+        ),
+    ] = None,
     max_depth: Annotated[
         int | None,
         typer.Option(
@@ -464,10 +502,21 @@ def history_scan_command(
             raise typer.Exit(code=EXIT_USAGE_ERROR) from err
 
     try:
-        fail_threshold = Severity.from_string(threshold)
-    except ValueError as err:
-        err_console.print(f"[bold red]Error:[/bold red] {err}")
+        caulk_config = CaulkConfig.load(config_path=config, base_dir=target_resolved)
+    except Exception as err:
+        err_console.print(f"[bold red]Configuration Error:[/bold red] {err}")
         raise typer.Exit(code=EXIT_USAGE_ERROR) from err
+
+    if threshold is not None:
+        try:
+            fail_threshold = Severity.from_string(threshold)
+        except ValueError as err:
+            err_console.print(f"[bold red]Error:[/bold red] {err}")
+            raise typer.Exit(code=EXIT_USAGE_ERROR) from err
+    elif caulk_config.config_file_path is not None:
+        fail_threshold = caulk_config.fail_threshold
+    else:
+        fail_threshold = Severity.LOW
 
     try:
         blob_size_bytes = parse_blob_size(max_blob_size)
@@ -475,47 +524,39 @@ def history_scan_command(
         err_console.print(f"[bold red]Error parsing --max-blob-size:[/bold red] {err}")
         raise typer.Exit(code=EXIT_USAGE_ERROR) from err
 
+    def _on_progress(commits: int, findings_count: int) -> None:
+        if not no_progress and format == OutputFormat.TEXT and sys.stderr.isatty():
+            sys.stderr.write(
+                f"\rScanning history: {commits} commits, {findings_count} finding(s)..."
+            )
+            sys.stderr.flush()
+
     try:
         scanner = GitHistoryScanner(
             repo_path=target_resolved,
+            config=caulk_config,
             max_blob_size=blob_size_bytes,
             max_depth=max_depth,
             since=since,
             ref=ref,
             extra_exclusions=exclude,
         )
-        result = scanner.scan()
+        result = scanner.scan(progress_callback=None if no_progress else _on_progress)
     except Exception as err:
         err_console.print(f"[bold red]History Scanner Execution Error:[/bold red] {err}")
         raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
+    finally:
+        if not no_progress and format == OutputFormat.TEXT and sys.stderr.isatty():
+            sys.stderr.write("\r" + " " * 70 + "\r")
+            sys.stderr.flush()
 
-    if format == OutputFormat.JSON:
-        json_str = generate_json_report(result)
-        if output:
-            try:
-                write_json_report(result, output)
-            except Exception as err:
-                err_console.print(f"[bold red]Error writing output file:[/bold red] {err}")
-                raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
-        else:
-            sys.stdout.write(json_str + "\n")
-            sys.stdout.flush()
-    else:
-        render_terminal_report(result, console=console)
-        if output:
-            try:
-                write_json_report(result, output)
-            except Exception as err:
-                err_console.print(f"[bold red]Error writing output file:[/bold red] {err}")
-                raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
-
-    if result.has_findings_above(fail_threshold):
-        raise typer.Exit(code=EXIT_FINDINGS_BREACH_THRESHOLD)
-
-    if not result.summary.is_complete or result.errors:
-        raise typer.Exit(code=EXIT_EXECUTION_ERROR)
-
-    raise typer.Exit(code=EXIT_SUCCESS_CLEAN)
+    _emit_report_and_exit(
+        result=result,
+        format=format,
+        output=output,
+        fail_threshold=fail_threshold,
+        announce_saved=False,
+    )
 
 
 if __name__ == "__main__":

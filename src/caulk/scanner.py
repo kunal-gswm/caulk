@@ -6,7 +6,10 @@ and report generation.
 
 from __future__ import annotations
 
+import io
+import re
 import time
+import tokenize
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -15,10 +18,63 @@ from caulk.config import CaulkConfig
 from caulk.discovery import discover_project
 from caulk.models import Finding, FindingCategory, ScanResult, ScanSummary, Severity
 from caulk.redaction import sanitize_evidence
-from caulk.rules import registry
 from caulk.rules.advisories import OSVAdvisoryProvider
 from caulk.rules.base import ScanContext
 from caulk.rules.dependencies import DependencyVulnerabilityScanner
+from caulk.rules.registry import registry
+
+_INLINE_IGNORE_RE = re.compile(r"(?:^|\s)#\s*caulk:\s*ignore\s+([A-Za-z0-9_,\s]+)", re.IGNORECASE)
+_COMMENT_IGNORE_RE = re.compile(r"^#\s*caulk:\s*ignore\s+([A-Za-z0-9_,\s]+)", re.IGNORECASE)
+
+
+def _extract_ignored_ids(match: re.Match[str]) -> set[str]:
+    raw_ids = match.group(1).split("-")[0].split("#")[0]
+    return {tok.strip().upper() for tok in raw_ids.replace(",", " ").split() if tok.strip()}
+
+
+def _is_inline_suppressed(
+    finding: Finding,
+    context: ScanContext,
+    python_comments_cache: dict[Path, dict[int, list[str]]],
+) -> bool:
+    """Check if a finding is explicitly suppressed via `# caulk: ignore <RULE_ID>`."""
+    if finding.line_number is None or finding.line_number < 1:
+        return False
+    target_file = next(
+        (f for f in context.inventory.files if f.rel_path == finding.file_path), None
+    )
+    if target_file is None:
+        return False
+
+    if target_file.rel_path.lower().endswith(".py"):
+        if target_file.path not in python_comments_cache:
+            comments_by_line: dict[int, list[str]] = {}
+            text = context.read_text(target_file)
+            try:
+                for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+                    if tok.type == tokenize.COMMENT:
+                        comments_by_line.setdefault(tok.start[0], []).append(tok.string)
+            except (tokenize.TokenError, IndentationError):
+                comments_by_line = {}
+            python_comments_cache[target_file.path] = comments_by_line
+
+        for comment in python_comments_cache[target_file.path].get(finding.line_number, []):
+            match = _COMMENT_IGNORE_RE.match(comment.strip())
+            if match:
+                ignored_ids = _extract_ignored_ids(match)
+                if finding.rule_id.upper() in ignored_ids or "ALL" in ignored_ids:
+                    return True
+        return False
+
+    lines = context.get_lines(target_file)
+    if finding.line_number > len(lines):
+        return False
+    line_text = lines[finding.line_number - 1]
+    match = _INLINE_IGNORE_RE.search(line_text)
+    if not match:
+        return False
+    ignored_ids = _extract_ignored_ids(match)
+    return finding.rule_id.upper() in ignored_ids or "ALL" in ignored_ids
 
 
 class CaulkScanner:
@@ -43,6 +99,17 @@ class CaulkScanner:
 
         # 1. Discover project files and ecosystems
         inventory = discover_project(target_path, config=self.config)
+
+        # Record coverage gaps from skipped oversized or unreadable files
+        incomplete_prefixes = (
+            "file_too_large_",
+            "unreadable_file_",
+            "read_error_",
+            "path_resolution_error",
+        )
+        for skip in inventory.skipped:
+            if skip.reason.startswith(incomplete_prefixes):
+                errors.append(f"Skipped {skip.rel_path}: {skip.reason}")
 
         # 2. Prepare scan context
         context = ScanContext(inventory=inventory, config=self.config)
@@ -81,9 +148,16 @@ class CaulkScanner:
             if diag not in errors:
                 errors.append(diag)
 
-        # 6. Sanitize and redact all evidence
+        # 7. Filter inline-suppressed findings before releasing caches
+        python_comments_cache: dict[Path, dict[int, list[str]]] = {}
+        active_raw_findings = [
+            f for f in raw_findings if not _is_inline_suppressed(f, context, python_comments_cache)
+        ]
+        context.clear_caches()
+
+        # 8. Sanitize and redact all evidence
         sanitized_findings: list[Finding] = []
-        for f in raw_findings:
+        for f in active_raw_findings:
             cleaned_evidence = sanitize_evidence(f.evidence)
             # Recreate with cleaned evidence to ensure no leaks
             cleaned_finding = Finding(

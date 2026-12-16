@@ -39,14 +39,14 @@ Every finding in Caulk answers four essential questions:
 
 ## 2. Supported Checks & Rules
 
-Caulk ships with 16 built-in deterministic rules across four categories (8 Secrets, 4 Configuration, 2 Dependencies, and 2 SAST), plus an optional outbound advisory check:
+Caulk ships with 19 built-in deterministic rules across four categories (9 Secrets, 4 Configuration, 2 Dependencies, and 4 SAST), plus an optional outbound advisory check:
 
 | Category | Rules | Description |
 | :--- | :--- | :--- |
-| **Secrets** | `SEC001` - `SEC008` | Detects private cryptographic keys (RSA/EC/OpenSSH), AWS access keys, GitHub tokens, Google API keys, Slack webhooks, database connection strings with embedded passwords, credential variable assignments, and accidentally committed `.env` files. |
+| **Secrets** | `SEC001` - `SEC009` | Detects private cryptographic keys (RSA/EC/OpenSSH), AWS access keys, GitHub tokens, Google API keys, Slack webhooks, database connection strings with embedded passwords, credential variable assignments, accidentally committed `.env` files, and high-signal provider tokens (Stripe, Slack, PyPI, npm). |
 | **Configuration** | `CFG001` - `CFG004` | Detects hardcoded `DEBUG = True` in application deployment configs, overly permissive wildcard CORS with credentials, Dockerfiles running as root (`UID 0`), and private keys/secrets copied into Docker images. |
-| **Dependencies** | `DEP001` - `DEP002` | Inventories dependencies across `package.json`, `package-lock.json` (v1/v2/v3), `requirements.txt`, and `pyproject.toml`. Flags wildcard/unpinned dependencies (`DEP001`) and missing lockfiles (`DEP002`). *(Note: When optional OSV advisory checks are enabled with `--check-vulns`, package vulnerabilities are reported under finding ID `DEP003`).* |
-| **SAST** | `SAST001` - `SAST002` | Deterministic Python AST analysis with intraprocedural taint tracking. Detects SQL injection (`SAST001`) and command injection via shell execution (`SAST002`) while actively avoiding false positives on parameterized queries and safe argument lists. |
+| **Dependencies** | `DEP001` - `DEP002` | Inventories dependencies across `package.json`, `package-lock.json` (v1/v2/v3), `requirements.txt`, `pyproject.toml`, `uv.lock`, and `poetry.lock`. Flags wildcard/unpinned dependencies (`DEP001`) and missing lockfiles (`DEP002`). *(Note: When optional OSV advisory checks are enabled with `--check-vulns`, package vulnerabilities are reported under finding ID `DEP003`).* |
+| **SAST** | `SAST001` - `SAST004` | Deterministic Python AST analysis with intraprocedural taint tracking. Detects SQL injection (`SAST001`), command injection via shell execution (`SAST002`), code injection via `eval`/`exec` (`SAST003`), and unsafe deserialization (`SAST004`) while actively avoiding false positives on parameterized queries and safe argument lists. |
 
 For complete rule documentation, see [docs/detection-coverage.md](docs/detection-coverage.md).
 
@@ -150,10 +150,31 @@ caulk-security history scan . --max-blob-size 500KB --exclude "tests/*"
 >
 > **Unreachable Git Objects:** History scanning inspects all commits reachable from local refs (branches, tags, HEAD). Unreachable loose objects, unreferenced reflog entries, and remote branches that have not been fetched into local refs are not inspected.
 
-### Machine-Readable JSON Output
+### Machine-Readable JSON & SARIF Output
 
 ```bash
 caulk-security scan . --format json
+caulk-security scan . --format sarif --output caulk.sarif
+```
+
+### Inline Rule Suppression
+
+To suppress a specific finding on a line (working-tree scans only):
+
+```python
+DEBUG = True  # caulk: ignore CFG001 - intentional local dev toggle
+```
+
+### Pre-commit Hook
+
+Add Caulk to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/kunal-gswm/caulk
+    rev: v0.4.0
+    hooks:
+      - id: caulk-scan
 ```
 
 ### Save Report to File
@@ -257,7 +278,7 @@ Generates a starter `.caulk.toml` configuration file with safe default exclusion
 ## 5. Sample Output
 
 ```
-╭─────────────────────────────────── CAULK v0.3.0 ───────────────────────────────────╮
+╭─────────────────────────────────── CAULK v0.4.0 ───────────────────────────────────╮
 │ Scanning target: E:/my-project                                                     │
 ╰────────────────────────────────────────────────────────────────────────────────────╯
 Files inspected: 42  Files skipped: 8  Ecosystems: python, docker  Duration: 0.12s

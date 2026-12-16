@@ -16,8 +16,9 @@ Caulk emphasizes high-confidence, deterministic detections. This document outlin
 | `SEC004` | Google Cloud API Key Detected | `HIGH` | `HIGH` | All files | Detects 39-character Google Cloud/Firebase API keys (`AIza` prefix). |
 | `SEC005` | Slack Incoming Webhook URL Detected | `HIGH` | `HIGH` | All files | Detects unauthenticated incoming Slack webhook URLs (`https://hooks.slack.com/services/...`). |
 | `SEC006` | Database Connection String with Credentials | `HIGH` | `HIGH` | All files | Detects database connection URIs (`postgres://`, `mysql://`, `mongodb://`, `redis://`) containing embedded non-placeholder credentials. |
-| `SEC007` | Hardcoded Secret Assigned to Credential Variable | `HIGH` | `MEDIUM` | Source code | Detects assignments to variables named `api_key`, `secret_key`, `auth_token`, etc. with high-entropy non-placeholder literal values. |
+| `SEC007` | Hardcoded Secret Assigned to Credential Variable | `HIGH` | `MEDIUM` | Source code & configs | Detects quoted/unquoted assignments to credential variables (including prefixed names like `db_password`, `jwt_secret`, `aws_secret_key`) with non-placeholder values. |
 | `SEC008` | Sensitive Environment File Committed to Repository | `HIGH` | `HIGH` | `.env*` | Detects `.env`, `.env.local`, `.env.production` files containing active assignments. Does not flag `.env.example` or templates. |
+| `SEC009` | Provider API or Package Registry Token Detected | `CRITICAL` | `HIGH` | All files | Detects high-signal Stripe live keys, Slack tokens (`xox*`), PyPI API tokens, and npm access tokens. |
 
 ### B. Security Configuration (`CONFIGURATION`)
 
@@ -34,12 +35,12 @@ Caulk includes 2 built-in deterministic dependency rules in the default rule reg
 
 | Rule ID | Title | Severity | Confidence | Target Files | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `DEP001` | Wildcard or Completely Unpinned Dependency Version | `LOW` | `HIGH` | `package.json`, `requirements.txt` | Identifies packages specified as `*` or `latest` or naked package names without version constraints. |
-| `DEP002` | Application Manifest Present Without Corresponding Lockfile | `INFO` | `HIGH` | `package.json` | Flags projects containing dependency manifests without a corresponding committed lockfile (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`). |
+| `DEP001` | Wildcard or Completely Unpinned Dependency Version | `LOW` | `HIGH` | `package.json`, `requirements.txt`, `pyproject.toml` | Identifies packages specified as `*` or `latest` or naked package names without version constraints. |
+| `DEP002` | Application Manifest Present Without Corresponding Lockfile | `INFO` | `HIGH` | `package.json` (per directory) | Flags package directories containing `package.json` without a corresponding committed lockfile (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`). |
 
 #### Optional OSV Advisory Lookups (`DEP003`)
 
-In addition to the 16 default built-in offline rules, Caulk can optionally query the public OSV.dev batch API for verified security advisories against pinned lockfile dependencies when explicitly requested:
+In addition to the 19 default built-in offline rules, Caulk can optionally query the public OSV.dev batch API (`/v1/querybatch` + `/v1/vulns/{id}` hydration) for verified security advisories against pinned lockfile dependencies (`package-lock.json`, `requirements.txt`, `uv.lock`, `poetry.lock`) when explicitly requested:
 
 | Finding ID | Title | Severity | Confidence | Target Files | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -62,6 +63,8 @@ Caulk implements deterministic AST-based static analysis with intraprocedural ta
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `SAST001` | Python SQL Injection | `HIGH` | `HIGH` | `*.py` | Detects unsanitized dynamic values (from Flask/Django requests, `input()`, `sys.argv`) formatted via f-strings, concatenation (`+`), `%` formatting, or `.format()` and executed by database sinks (`cursor.execute()`, `.executemany()`, `.executescript()`, `.raw()`). Parameterized queries (`%s`, `?`, `:param`) and static queries are not flagged. |
 | `SAST002` | Command Injection via Shell Execution | `HIGH` | `HIGH` | `*.py` | Detects dynamic untrusted values passed to always-shell sinks (`os.system()`, `os.popen()`, `subprocess.getoutput()`, `subprocess.getstatusoutput()`) or subprocess calls with `shell=True` (`subprocess.run()`, `Popen()`, `call()`, `check_call()`, `check_output()`). Resolves import aliases. Safe argument lists without `shell=True` are not flagged. |
+| `SAST003` | Python Code Injection via `eval`/`exec` | `CRITICAL` | `HIGH` | `*.py` | Detects untrusted dynamic values passed to `eval()` or `exec()` (including `builtins.eval`/`exec` aliases). Static constants and `ast.literal_eval()` are not flagged. |
+| `SAST004` | Unsafe Deserialization | `HIGH` | `HIGH` | `*.py` | Detects tainted payloads passed to `pickle`/`marshal` `load`/`loads`, and `yaml.load()` calls lacking `SafeLoader`/`CSafeLoader`/`BaseLoader`. |
 
 #### Taint Tracking and Dataflow Model
 - **Sources Tracked:** `input()`, `builtins.input()`, `sys.argv` / `argv[...]`, Flask request objects (`request.args`, `request.form`, `request.values`, `request.json`, `request.data`, `request.get_json()`, `request.headers`, `request.cookies`), and Django request objects (`request.GET`, `request.POST`, `request.COOKIES`, `request.body`, `request.FILES`, `request.META`).

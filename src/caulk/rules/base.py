@@ -9,25 +9,58 @@ from __future__ import annotations
 import ast
 import fnmatch
 from abc import ABC
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeVar
 
 from caulk.config import CaulkConfig
 from caulk.discovery import DiscoveredFile, ProjectInventory
 from caulk.models import Confidence, Finding, FindingCategory, FindingStatus, Severity
 
+_T = TypeVar("_T")
+
+
+def _lru_set(cache: dict[Path, _T], key: Path, value: _T, max_size: int) -> None:
+    """Insert into a bounded dict cache, evicting oldest entry when full."""
+    if isinstance(cache, OrderedDict):
+        if key in cache:
+            cache.move_to_end(key)
+        cache[key] = value
+        while len(cache) > max_size:
+            cache.popitem(last=False)
+    else:
+        if len(cache) >= max_size and key not in cache:
+            oldest = next(iter(cache))
+            del cache[oldest]
+        cache[key] = value
+
 
 @dataclass
 class ScanContext:
-    """Contextual state and cached file access for a scan execution."""
+    """Contextual state and bounded cached file access for a scan execution."""
 
     inventory: ProjectInventory
     config: CaulkConfig
-    _file_cache: dict[Path, str] = field(default_factory=dict)
-    _line_cache: dict[Path, list[str]] = field(default_factory=dict)
-    _ast_cache: dict[Path, ast.AST | None] = field(default_factory=dict)
-    _sast_cache: dict[Path, tuple[list[Finding], list[Finding]]] = field(default_factory=dict)
+    max_cache_entries: int = 128
+    _file_cache: dict[Path, str] = field(default_factory=OrderedDict)
+    _line_cache: dict[Path, list[str]] = field(default_factory=OrderedDict)
+    _ast_cache: dict[Path, ast.AST | None] = field(default_factory=OrderedDict)
+    _sast_cache: dict[Path, tuple[list[Finding], list[Finding]]] = field(
+        default_factory=OrderedDict
+    )
+    _sast_ext_cache: dict[Path, tuple[list[Finding], list[Finding]]] = field(
+        default_factory=OrderedDict
+    )
     diagnostics: list[str] = field(default_factory=list)
+
+    def clear_caches(self) -> None:
+        """Release cached file contents, lines, ASTs, and SAST results."""
+        self._file_cache.clear()
+        self._line_cache.clear()
+        self._ast_cache.clear()
+        self._sast_cache.clear()
+        self._sast_ext_cache.clear()
 
     def record_diagnostic(self, message: str) -> None:
         """Record an analysis failure or coverage gap without duplicates."""
@@ -42,10 +75,11 @@ class ScanContext:
         try:
             # Files are guaranteed to be within max_file_size_bytes and non-binary
             text = file.path.read_text(encoding="utf-8", errors="replace")
-        except Exception:
+        except Exception as err:
+            self.record_diagnostic(f"Failed to read {file.rel_path}: {type(err).__name__}")
             text = ""
 
-        self._file_cache[file.path] = text
+        _lru_set(self._file_cache, file.path, text, self.max_cache_entries)
         return text
 
     def get_lines(self, file: DiscoveredFile) -> list[str]:
@@ -55,7 +89,7 @@ class ScanContext:
 
         text = self.read_text(file)
         lines = text.splitlines()
-        self._line_cache[file.path] = lines
+        _lru_set(self._line_cache, file.path, lines, self.max_cache_entries)
         return lines
 
     def get_ast(self, file: DiscoveredFile) -> ast.AST | None:
@@ -64,7 +98,7 @@ class ScanContext:
             return self._ast_cache[file.path]
 
         if not file.rel_path.endswith(".py"):
-            self._ast_cache[file.path] = None
+            _lru_set(self._ast_cache, file.path, None, self.max_cache_entries)
             return None
 
         text = self.read_text(file)
@@ -82,7 +116,7 @@ class ScanContext:
         except (ValueError, TypeError) as err:
             self.record_diagnostic(f"AST parsing failed for {file.rel_path}: {type(err).__name__}")
 
-        self._ast_cache[file.path] = tree
+        _lru_set(self._ast_cache, file.path, tree, self.max_cache_entries)
         return tree
 
 
@@ -147,8 +181,10 @@ class Rule(ABC):
                 try:
                     file_findings = self.scan_file(file, context)
                     findings.extend(file_findings)
-                except Exception:
-                    # Individual file scan failure must not abort other checks
+                except Exception as err:
+                    context.record_diagnostic(
+                        f"Rule {self.rule_id} failed on {file.rel_path}: {type(err).__name__}"
+                    )
                     continue
         return findings
 

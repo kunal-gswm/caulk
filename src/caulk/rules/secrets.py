@@ -445,37 +445,90 @@ class HardcodedCredentialAssignmentRule(Rule):
         "https://cwe.mitre.org/data/definitions/798.html",
     ]
 
-    _PATTERN = re.compile(
-        r"""\b(api_key|secret_key|client_secret|auth_token|private_key|access_token|password)"""
-        r"""\s*[:=]\s*"""
-        r"""(['"])([^'"]{12,})\2""",
+    _KEY_NAME_PATTERN = (
+        r"(?:[A-Za-z0-9]+_)*(?:"
+        r"api_key|secret_key|client_secret|auth_token|private_key|"
+        r"access_token|password|passwd|jwt_secret"
+        r")"
+    )
+    _QUOTED_PATTERN = re.compile(
+        rf"""(?:^|(?<=[^A-Za-z0-9_]))(["']?)({_KEY_NAME_PATTERN})\1\s*[:=]\s*(["'])([^"'\r\n]{{12,}})\3""",
         re.IGNORECASE,
     )
+    _UNQUOTED_PATTERN = re.compile(
+        rf"""(?:^|(?<=[^A-Za-z0-9_]))({_KEY_NAME_PATTERN})\s*[:=]\s*([^\s'"#,\}}]+)(?:\s*(?:#.*)?)$""",
+        re.IGNORECASE,
+    )
+    _CONFIG_UNQUOTED_EXTS = {
+        ".yaml",
+        ".yml",
+        ".ini",
+        ".conf",
+        ".properties",
+        ".sh",
+        ".bash",
+        ".zsh",
+    }
+
+    @staticmethod
+    def _is_plausible_secret(value: str) -> bool:
+        """Evaluate whether a credential literal has sufficient complexity and is not a placeholder."""
+        if is_placeholder_string(value):
+            return False
+
+        lowered = value.lower()
+        if any(ch.isspace() for ch in value):
+            return False
+        if lowered.startswith(("http://", "https://", "/", "./", "../", "$", "${", "{{", "<")):
+            return False
+        if len(set(lowered)) < 4:
+            return False
+
+        has_digit = any(c.isdigit() for c in value)
+        has_alpha = any(c.isalpha() for c in value)
+        has_upper = any(c.isupper() for c in value)
+        has_lower = any(c.islower() for c in value)
+
+        if has_digit and has_alpha:
+            return True
+        if has_upper and has_lower and len(value) >= 12:
+            return True
+        if has_digit and len(value) >= 12 and len(set(value)) >= 5:
+            return True
+        return bool(has_alpha and len(value) >= 20 and len(set(value)) >= 8)
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         # Do not flag inside documentation or lock files
+        fname = Path(file.rel_path).name.lower()
         ext = Path(file.rel_path).suffix.lower()
         if ext in (".md", ".txt", ".rst", ".lock"):
             return []
+
+        allow_unquoted = (
+            ext in self._CONFIG_UNQUOTED_EXTS
+            or fname == ".env"
+            or (
+                fname.startswith(".env.")
+                and not fname.endswith((".example", ".sample", ".template", ".test"))
+            )
+        )
 
         findings: list[Finding] = []
         lines = context.get_lines(file)
 
         for line_num, line in enumerate(lines, start=1):
-            for match in self._PATTERN.finditer(line):
-                var_name = match.group(1)
-                value = match.group(3)
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
 
-                if is_placeholder_string(value):
+            matched = False
+            for match in self._QUOTED_PATTERN.finditer(line):
+                var_name = match.group(2)
+                value = match.group(4)
+                if not self._is_plausible_secret(value):
                     continue
-
-                # Heuristic: must have some complexity (digits and letters or mixed case)
-                has_digit = any(c.isdigit() for c in value)
-                has_alpha = any(c.isalpha() for c in value)
-                if not (has_digit and has_alpha):
-                    continue
-
-                masked_line = redact_line(line.strip())
+                matched = True
+                masked_line = redact_line(stripped)
                 findings.append(
                     self.create_finding(
                         file_path=file.rel_path,
@@ -483,6 +536,21 @@ class HardcodedCredentialAssignmentRule(Rule):
                         evidence=f"Credential assignment '{var_name}': {masked_line}",
                     )
                 )
+
+            if not matched and allow_unquoted:
+                match_unquoted = self._UNQUOTED_PATTERN.search(line)
+                if match_unquoted:
+                    var_name = match_unquoted.group(1)
+                    value = match_unquoted.group(2)
+                    if self._is_plausible_secret(value):
+                        masked_line = redact_line(stripped)
+                        findings.append(
+                            self.create_finding(
+                                file_path=file.rel_path,
+                                line_number=line_num,
+                                evidence=f"Credential assignment '{var_name}': {masked_line}",
+                            )
+                        )
 
         return findings
 
@@ -554,3 +622,52 @@ class SensitiveEnvFileRule(Rule):
                 evidence=f"Environment file with active assignments detected: {file.rel_path}",
             )
         ]
+
+
+class ProviderTokenRule(Rule):
+    """Detects high-signal provider-specific API and registry tokens."""
+
+    rule_id = "SEC009"
+    title = "Provider API or Package Registry Token Detected"
+    description = "A high-signal third-party provider token (Stripe, Slack, PyPI, or npm) was detected in source code."
+    severity = Severity.CRITICAL
+    confidence = Confidence.HIGH
+    category = FindingCategory.SECRET
+    impact = (
+        "Exposed provider tokens enable unauthorized billing actions, workspace impersonation, "
+        "or malicious package publication."
+    )
+    remediation = (
+        "1. Immediately revoke and rotate the exposed token in the provider dashboard.\n"
+        "2. Inject credentials via environment variables or a secret manager."
+    )
+    references = [
+        "https://cwe.mitre.org/data/definitions/798.html",
+    ]
+
+    _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+        ("Stripe Live Key", re.compile(r"\b((?:sk|rk)_live_[0-9a-zA-Z]{24,})\b")),
+        ("Slack Token", re.compile(r"\b(xox[bpoas]-[0-9]{10,}-[0-9a-zA-Z\-]{10,})\b")),
+        ("PyPI API Token", re.compile(r"\b(pypi-AgEIcHlwaS5vcmc[A-Za-z0-9\-_]{50,})\b")),
+        ("npm Access Token", re.compile(r"\b(npm_[A-Za-z0-9]{36})\b")),
+    ]
+
+    def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
+        findings: list[Finding] = []
+        lines = context.get_lines(file)
+
+        for line_num, line in enumerate(lines, start=1):
+            for label, pattern in self._PATTERNS:
+                for match in pattern.finditer(line):
+                    token = match.group(1)
+                    if is_placeholder_string(token):
+                        continue
+                    masked = mask_secret(token, unmasked_prefix=5, unmasked_suffix=3)
+                    findings.append(
+                        self.create_finding(
+                            file_path=file.rel_path,
+                            line_number=line_num,
+                            evidence=f"{label}: {masked}",
+                        )
+                    )
+        return findings

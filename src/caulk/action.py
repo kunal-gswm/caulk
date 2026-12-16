@@ -140,6 +140,26 @@ def write_action_outputs(
         sys.stderr.write(f"Warning: Failed to write to GITHUB_OUTPUT: {err}\n")
 
 
+def _fail_action(
+    err_msg: str,
+    exit_code: int,
+    err_stream: TextIO,
+    summary_file: str | None,
+    output_file: str | None,
+) -> int:
+    """Record action error summary/outputs and return the given exit code."""
+    err_stream.write(f"{err_msg}\n")
+    write_step_summary(
+        generate_error_summary(err_msg, error_code=exit_code),
+        summary_file=summary_file,
+    )
+    write_action_outputs(
+        {"scan-result": "error", "findings-count": "0", "report-path": ""},
+        output_file=output_file,
+    )
+    return exit_code
+
+
 def run_action(
     environ: dict[str, str] | None = None,
     stderr: TextIO | None = None,
@@ -176,31 +196,23 @@ def run_action(
             raw_scan_history=raw_scan_history,
         )
     except Exception as err:
-        err_msg = f"Input validation error: {err}"
-        err_stream.write(f"{err_msg}\n")
-        write_step_summary(
-            generate_error_summary(err_msg, error_code=EXIT_USAGE_ERROR),
-            summary_file=summary_file,
+        return _fail_action(
+            f"Input validation error: {err}",
+            EXIT_USAGE_ERROR,
+            err_stream,
+            summary_file,
+            output_file,
         )
-        write_action_outputs(
-            {"scan-result": "error", "findings-count": "0", "report-path": ""},
-            output_file=output_file,
-        )
-        return EXIT_USAGE_ERROR
 
     # 2. Check if target exists before invoking scanner
     if not target_path.exists():
-        err_msg = f"Target path does not exist: {target_path}"
-        err_stream.write(f"{err_msg}\n")
-        write_step_summary(
-            generate_error_summary(err_msg, error_code=EXIT_USAGE_ERROR),
-            summary_file=summary_file,
+        return _fail_action(
+            f"Target path does not exist: {target_path}",
+            EXIT_USAGE_ERROR,
+            err_stream,
+            summary_file,
+            output_file,
         )
-        write_action_outputs(
-            {"scan-result": "error", "findings-count": "0", "report-path": ""},
-            output_file=output_file,
-        )
-        return EXIT_USAGE_ERROR
 
     # 3. Determine Report Output Destination in Runner Temp
     runner_temp = env.get("RUNNER_TEMP") or tempfile.gettempdir()
@@ -243,34 +255,26 @@ def run_action(
         proc = subprocess.run(cmd, check=False)
         scan_code = proc.returncode
     except Exception as err:
-        err_msg = f"Failed to execute scanner: {err}"
-        err_stream.write(f"{err_msg}\n")
-        write_step_summary(
-            generate_error_summary(err_msg, error_code=EXIT_EXECUTION_ERROR),
-            summary_file=summary_file,
+        return _fail_action(
+            f"Failed to execute scanner: {err}",
+            EXIT_EXECUTION_ERROR,
+            err_stream,
+            summary_file,
+            output_file,
         )
-        write_action_outputs(
-            {"scan-result": "error", "findings-count": "0", "report-path": ""},
-            output_file=output_file,
-        )
-        return EXIT_EXECUTION_ERROR
 
     # 6. Process Scan Results
     if report_file.exists():
         try:
             report_data = json.loads(report_file.read_text(encoding="utf-8"))
         except Exception as err:
-            err_msg = f"Failed to parse generated JSON report: {err}"
-            err_stream.write(f"{err_msg}\n")
-            write_step_summary(
-                generate_error_summary(err_msg, error_code=EXIT_EXECUTION_ERROR),
-                summary_file=summary_file,
+            return _fail_action(
+                f"Failed to parse generated JSON report: {err}",
+                EXIT_EXECUTION_ERROR,
+                err_stream,
+                summary_file,
+                output_file,
             )
-            write_action_outputs(
-                {"scan-result": "error", "findings-count": "0", "report-path": ""},
-                output_file=output_file,
-            )
-            return EXIT_EXECUTION_ERROR
 
         is_complete = bool(report_data.get("summary", {}).get("is_complete", True))
 

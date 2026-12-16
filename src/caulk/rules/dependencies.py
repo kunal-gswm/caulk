@@ -10,7 +10,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from caulk.discovery import ProjectInventory
+from caulk.discovery import DiscoveredFile, ProjectInventory
 from caulk.models import Confidence, Finding, FindingCategory, Severity
 from caulk.rules.advisories import AdvisoryProvider, OfflineAdvisoryProvider, PackageDependency
 from caulk.rules.base import Rule, ScanContext
@@ -195,40 +195,76 @@ def parse_package_lock_json(content: str, manifest_path: str) -> list[PackageDep
     return dependencies
 
 
-def inventory_dependencies(inventory: ProjectInventory) -> list[PackageDependency]:
+def parse_toml_lockfile(content: str, manifest_path: str) -> list[PackageDependency]:
+    """Parse resolved exact versions from uv.lock or poetry.lock."""
+    dependencies: list[PackageDependency] = []
+    try:
+        data = tomllib.loads(content)
+    except Exception:
+        return dependencies
+
+    packages = data.get("package", [])
+    if isinstance(packages, list):
+        for pkg in packages:
+            if not isinstance(pkg, dict):
+                continue
+            name = pkg.get("name")
+            version = pkg.get("version")
+            if isinstance(name, str) and isinstance(version, str) and name and version:
+                dependencies.append(
+                    PackageDependency(
+                        name=name,
+                        version=version,
+                        ecosystem="PyPI",
+                        manifest_path=manifest_path,
+                        is_direct=False,
+                    )
+                )
+    return dependencies
+
+
+def inventory_dependencies(
+    inventory: ProjectInventory,
+    context: ScanContext | None = None,
+) -> list[PackageDependency]:
     """Extract all recognizable package dependencies across discovered manifests."""
     all_deps: list[PackageDependency] = []
+
+    def _read(file: DiscoveredFile) -> str | None:
+        if context is not None:
+            return context.read_text(file)
+        try:
+            return file.path.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            return None
 
     for file in inventory.files:
         fname = Path(file.rel_path).name.lower()
 
         if fname == "package-lock.json" or fname == "npm-shrinkwrap.json":
-            try:
-                content = file.path.read_text(encoding="utf-8", errors="replace")
+            content = _read(file)
+            if content is not None:
                 all_deps.extend(parse_package_lock_json(content, file.rel_path))
-            except Exception:
-                continue
 
         elif fname == "package.json":
-            try:
-                content = file.path.read_text(encoding="utf-8", errors="replace")
+            content = _read(file)
+            if content is not None:
                 all_deps.extend(parse_package_json(content, file.rel_path))
-            except Exception:
-                continue
 
         elif fname == "requirements.txt" or fname.endswith(".requirements.txt"):
-            try:
-                content = file.path.read_text(encoding="utf-8", errors="replace")
+            content = _read(file)
+            if content is not None:
                 all_deps.extend(parse_requirements_txt(content, file.rel_path))
-            except Exception:
-                continue
 
         elif fname == "pyproject.toml":
-            try:
-                content = file.path.read_text(encoding="utf-8", errors="replace")
+            content = _read(file)
+            if content is not None:
                 all_deps.extend(parse_pyproject_toml(content, file.rel_path))
-            except Exception:
-                continue
+
+        elif fname in ("uv.lock", "poetry.lock"):
+            content = _read(file)
+            if content is not None:
+                all_deps.extend(parse_toml_lockfile(content, file.rel_path))
 
     return all_deps
 
@@ -296,6 +332,18 @@ class UnpinnedDependencyRule(Rule):
                                     evidence=f"Unpinned Python package '{pkg_match.group(1)}' with no version constraint",
                                 )
                             )
+            elif fname == "pyproject.toml":
+                content = context.read_text(file)
+                deps = parse_pyproject_toml(content, file.rel_path)
+                for dep in deps:
+                    if dep.version is None or dep.version.strip() in ("*", "latest"):
+                        findings.append(
+                            self.create_finding(
+                                file_path=file.rel_path,
+                                line_number=None,
+                                evidence=f"Unpinned Python package '{dep.name}' in pyproject.toml (version: '{dep.version or 'unspecified'}')",
+                            )
+                        )
 
         return findings
 
@@ -325,30 +373,36 @@ class MissingLockfileRule(Rule):
     ]
 
     def scan_project(self, context: ScanContext) -> list[Finding]:
-        filenames = {Path(f.rel_path).name.lower() for f in context.inventory.files}
+        lockfile_names = {
+            "package-lock.json",
+            "yarn.lock",
+            "pnpm-lock.yaml",
+            "npm-shrinkwrap.json",
+        }
+        files_by_dir: dict[Path, set[str]] = {}
+        pkg_files_by_dir: dict[Path, DiscoveredFile] = {}
 
-        if "package.json" in filenames:
-            lockfile_names = {
-                "package-lock.json",
-                "yarn.lock",
-                "pnpm-lock.yaml",
-                "npm-shrinkwrap.json",
-            }
-            if not (filenames & lockfile_names):
-                pkg_file = next(
-                    f
-                    for f in context.inventory.files
-                    if Path(f.rel_path).name.lower() == "package.json"
-                )
-                return [
+        for f in context.inventory.files:
+            rel_p = Path(f.rel_path)
+            parent = rel_p.parent
+            fname = rel_p.name.lower()
+            files_by_dir.setdefault(parent, set()).add(fname)
+            if fname == "package.json":
+                pkg_files_by_dir[parent] = f
+
+        findings: list[Finding] = []
+        for pkg_dir, pkg_file in pkg_files_by_dir.items():
+            dir_files = files_by_dir.get(pkg_dir, set())
+            if not (dir_files & lockfile_names):
+                findings.append(
                     self.create_finding(
                         file_path=pkg_file.rel_path,
                         line_number=1,
                         evidence="Found package.json without corresponding lockfile (package-lock.json / yarn.lock / pnpm-lock.yaml)",
                     )
-                ]
+                )
 
-        return []
+        return findings
 
 
 class DependencyVulnerabilityScanner:
@@ -359,7 +413,7 @@ class DependencyVulnerabilityScanner:
 
     def run(self, context: ScanContext) -> tuple[list[Finding], list[str]]:
         """Collect dependencies and query advisories if network is enabled."""
-        deps = inventory_dependencies(context.inventory)
+        deps = inventory_dependencies(context.inventory, context=context)
         if not deps:
             return [], []
 

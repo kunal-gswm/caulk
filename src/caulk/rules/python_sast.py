@@ -16,7 +16,7 @@ import re
 from caulk.discovery import DiscoveredFile
 from caulk.models import Confidence, Finding, FindingCategory, Severity, compute_fingerprint
 from caulk.redaction import sanitize_evidence
-from caulk.rules.base import Rule, ScanContext
+from caulk.rules.base import Rule, ScanContext, _lru_set
 
 # Default module and symbol tracking
 DEFAULT_MODULE_ALIASES: dict[str, str] = {
@@ -147,11 +147,20 @@ def _is_argv_node(node: ast.AST, argv_names: set[str], module_aliases: dict[str,
     return False
 
 
+def _attr_key(node: ast.AST) -> str | None:
+    """Return a canonical key for simple object attribute access (e.g. 'self.query')."""
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return f"{node.value.id}.{node.attr}"
+    return None
+
+
 def _extract_target_names(target: ast.AST) -> list[str]:
-    """Recursively collect variable names from assignment or loop targets."""
+    """Recursively collect variable or attribute names from assignment or loop targets."""
     names: list[str] = []
     if isinstance(target, ast.Name):
         names.append(target.id)
+    elif (key := _attr_key(target)) is not None:
+        names.append(key)
     elif isinstance(target, (ast.Tuple, ast.List)):
         for elt in target.elts:
             names.extend(_extract_target_names(elt))
@@ -237,9 +246,18 @@ def is_expr_tainted(
     if is_taint_source(expr, request_names, argv_names, module_aliases):
         return True
 
-    # Variable lookup
+    # Variable or simple attribute lookup (e.g. self.query)
     if isinstance(expr, ast.Name):
         return expr.id in tainted_vars
+    if (attr_key := _attr_key(expr)) is not None and attr_key in tainted_vars:
+        return True
+
+    # Boolean operations: x or y, x and y
+    if isinstance(expr, ast.BoolOp):
+        return any(
+            is_expr_tainted(val, tainted_vars, request_names, argv_names, module_aliases)
+            for val in expr.values
+        )
 
     # Walrus / NamedExpr: (x := expr)
     if isinstance(expr, ast.NamedExpr):
@@ -379,7 +397,40 @@ def is_expr_tainted(
             for k, v in zip(expr.keys, expr.values, strict=False)
         )
 
+    # Comprehensions & Generator expressions
+    if isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+        comp_tainted = set(tainted_vars)
+        for gen in expr.generators:
+            if is_expr_tainted(gen.iter, comp_tainted, request_names, argv_names, module_aliases):
+                for name in _extract_target_names(gen.target):
+                    comp_tainted.add(name)
+        return is_expr_tainted(expr.elt, comp_tainted, request_names, argv_names, module_aliases)
+
+    if isinstance(expr, ast.DictComp):
+        comp_tainted = set(tainted_vars)
+        for gen in expr.generators:
+            if is_expr_tainted(gen.iter, comp_tainted, request_names, argv_names, module_aliases):
+                for name in _extract_target_names(gen.target):
+                    comp_tainted.add(name)
+        return is_expr_tainted(
+            expr.key, comp_tainted, request_names, argv_names, module_aliases
+        ) or is_expr_tainted(expr.value, comp_tainted, request_names, argv_names, module_aliases)
+
     return False
+
+
+def _merge_literals(
+    dst: dict[str, list[str]],
+    branch_a: dict[str, list[str]],
+    branch_b: dict[str, list[str]],
+) -> None:
+    """Merge literal string lists from two control-flow branches without overwriting."""
+    for key in set(branch_a) | set(branch_b):
+        merged: list[str] = []
+        for item in branch_a.get(key, []) + branch_b.get(key, []):
+            if item not in merged:
+                merged.append(item)
+        dst[key] = merged
 
 
 def extract_literal_strings(
@@ -396,6 +447,8 @@ def extract_literal_strings(
         for val in expr.values:
             if isinstance(val, ast.Constant) and isinstance(val.value, str):
                 result.append(val.value)
+            elif isinstance(val, ast.FormattedValue):
+                result.extend(extract_literal_strings(val.value, assigned_literals))
         return result
     if isinstance(expr, ast.BinOp):
         return extract_literal_strings(expr.left, assigned_literals) + extract_literal_strings(
@@ -411,14 +464,21 @@ def extract_literal_strings(
         )
     if isinstance(expr, ast.Name):
         return list(assigned_literals.get(expr.id, []))
+    if (attr_key := _attr_key(expr)) is not None:
+        return list(assigned_literals.get(attr_key, []))
     return []
 
 
-def _is_truthy(node: ast.AST | None) -> bool:
-    """Check if node evaluates to a statically truthy constant."""
+def _is_truthy(node: ast.AST | None, truthy_vars: set[str] | None = None) -> bool:
+    """Check if node evaluates to a statically truthy constant or tracked truthy variable."""
     if isinstance(node, ast.Constant):
         return bool(node.value)
-    return bool(isinstance(node, ast.Name) and node.id == "True")
+    if isinstance(node, ast.Name):
+        if node.id == "True":
+            return True
+        if truthy_vars and node.id in truthy_vars:
+            return True
+    return False
 
 
 class PythonASTSecurityAnalyzer:
@@ -430,8 +490,12 @@ class PythonASTSecurityAnalyzer:
         self.lines = context.get_lines(file)
         self.sql_findings: list[Finding] = []
         self.shell_findings: list[Finding] = []
+        self.code_findings: list[Finding] = []
+        self.deser_findings: list[Finding] = []
         self._seen_sql_calls: set[tuple[int, int]] = set()
         self._seen_shell_calls: set[tuple[int, int]] = set()
+        self._seen_code_calls: set[tuple[int, int]] = set()
+        self._seen_deser_calls: set[tuple[int, int]] = set()
 
     def analyze(self, tree: ast.AST) -> tuple[list[Finding], list[Finding]]:
         """Run AST security analysis across the given syntax tree."""
@@ -450,6 +514,7 @@ class PythonASTSecurityAnalyzer:
                     function_aliases=function_aliases,
                     request_names=request_names,
                     argv_names=argv_names,
+                    truthy_vars=set(),
                 )
         except RecursionError:
             self.context.record_diagnostic(
@@ -467,8 +532,11 @@ class PythonASTSecurityAnalyzer:
         function_aliases: dict[str, tuple[str, str]],
         request_names: set[str],
         argv_names: set[str],
+        truthy_vars: set[str] | None = None,
     ) -> None:
         """Intraprocedural statement-by-statement traversal in execution order."""
+        if truthy_vars is None:
+            truthy_vars = set()
         for stmt in stmts:
             # 1. Imports
             if isinstance(stmt, ast.Import):
@@ -506,6 +574,7 @@ class PythonASTSecurityAnalyzer:
                     function_aliases=dict(function_aliases),
                     request_names=func_req_names,
                     argv_names=set(argv_names),
+                    truthy_vars=set(),
                 )
                 continue
 
@@ -519,6 +588,7 @@ class PythonASTSecurityAnalyzer:
                     function_aliases=dict(function_aliases),
                     request_names=set(request_names),
                     argv_names=set(argv_names),
+                    truthy_vars=set(),
                 )
                 continue
 
@@ -533,10 +603,12 @@ class PythonASTSecurityAnalyzer:
                     function_aliases,
                     request_names,
                     argv_names,
+                    truthy_vars,
                 )
 
                 t_body = set(tainted_vars)
-                lit_body = dict(assigned_literals)
+                lit_body = {k: list(v) for k, v in assigned_literals.items()}
+                tr_body = set(truthy_vars)
                 self._analyze_statements(
                     stmt.body,
                     t_body,
@@ -545,10 +617,12 @@ class PythonASTSecurityAnalyzer:
                     function_aliases,
                     request_names,
                     argv_names,
+                    tr_body,
                 )
 
                 t_orelse = set(tainted_vars)
-                lit_orelse = dict(assigned_literals)
+                lit_orelse = {k: list(v) for k, v in assigned_literals.items()}
+                tr_orelse = set(truthy_vars)
                 if stmt.orelse:
                     self._analyze_statements(
                         stmt.orelse,
@@ -558,12 +632,14 @@ class PythonASTSecurityAnalyzer:
                         function_aliases,
                         request_names,
                         argv_names,
+                        tr_orelse,
                     )
 
                 tainted_vars.clear()
                 tainted_vars.update(t_body | t_orelse)
-                assigned_literals.update(lit_body)
-                assigned_literals.update(lit_orelse)
+                truthy_vars.clear()
+                truthy_vars.update(tr_body | tr_orelse)
+                _merge_literals(assigned_literals, lit_body, lit_orelse)
                 continue
 
             # 5. Exception handling: try / except / finally
@@ -736,10 +812,17 @@ class PythonASTSecurityAnalyzer:
                 function_aliases,
                 request_names,
                 argv_names,
+                truthy_vars,
             )
 
             # 9. Update variable taint & literal tracking from assignments
             if isinstance(stmt, ast.Assign):
+                if len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                    t_name = stmt.targets[0].id
+                    if _is_truthy(stmt.value, truthy_vars):
+                        truthy_vars.add(t_name)
+                    else:
+                        truthy_vars.discard(t_name)
                 # Tuple unpacking assignment: a, b = x, y
                 if isinstance(stmt.value, (ast.Tuple, ast.List)):
                     for target in stmt.targets:
@@ -812,6 +895,13 @@ class PythonASTSecurityAnalyzer:
                 tainted_vars.discard(target.id)
             assigned_literals[target.id] = literals
 
+        elif (attr_key := _attr_key(target)) is not None:
+            if is_tainted:
+                tainted_vars.add(attr_key)
+            else:
+                tainted_vars.discard(attr_key)
+            assigned_literals[attr_key] = literals
+
         elif isinstance(target, (ast.Tuple, ast.List)):
             for elt in target.elts:
                 if isinstance(elt, ast.Name):
@@ -820,6 +910,12 @@ class PythonASTSecurityAnalyzer:
                     else:
                         tainted_vars.discard(elt.id)
                     assigned_literals[elt.id] = literals
+                elif (elt_attr := _attr_key(elt)) is not None:
+                    if is_tainted:
+                        tainted_vars.add(elt_attr)
+                    else:
+                        tainted_vars.discard(elt_attr)
+                    assigned_literals[elt_attr] = literals
 
     def _collect_named_exprs(self, node: ast.AST) -> list[ast.NamedExpr]:
         """Collect all ast.NamedExpr nodes not inside nested functions/classes."""
@@ -841,6 +937,7 @@ class PythonASTSecurityAnalyzer:
         function_aliases: dict[str, tuple[str, str]],
         request_names: set[str],
         argv_names: set[str],
+        truthy_vars: set[str] | None = None,
     ) -> None:
         """Find and evaluate all Call nodes and NamedExpr nodes within an AST subtree."""
         for named in self._collect_named_exprs(node):
@@ -864,6 +961,25 @@ class PythonASTSecurityAnalyzer:
             )
             # 2. Shell Command Injection check
             self._evaluate_shell_sink(
+                call,
+                tainted_vars,
+                module_aliases,
+                function_aliases,
+                request_names,
+                argv_names,
+                truthy_vars,
+            )
+            # 3. Code Injection (eval/exec) check
+            self._evaluate_code_sink(
+                call,
+                tainted_vars,
+                module_aliases,
+                function_aliases,
+                request_names,
+                argv_names,
+            )
+            # 4. Unsafe Deserialization (pickle/yaml/marshal) check
+            self._evaluate_deser_sink(
                 call,
                 tainted_vars,
                 module_aliases,
@@ -988,6 +1104,7 @@ class PythonASTSecurityAnalyzer:
         function_aliases: dict[str, tuple[str, str]],
         request_names: set[str],
         argv_names: set[str],
+        truthy_vars: set[str] | None = None,
     ) -> None:
         """Evaluate if call is a vulnerable command injection sink."""
         target_mod: str | None = None
@@ -1022,7 +1139,7 @@ class PythonASTSecurityAnalyzer:
         elif target in SUBPROCESS_SHELL_SINKS:
             shell_true = False
             for kw in call.keywords:
-                if kw.arg == "shell" and _is_truthy(kw.value):
+                if kw.arg == "shell" and _is_truthy(kw.value, truthy_vars):
                     shell_true = True
                     break
 
@@ -1085,6 +1202,190 @@ class PythonASTSecurityAnalyzer:
         )
         self.shell_findings.append(finding)
 
+    def _evaluate_code_sink(
+        self,
+        call: ast.Call,
+        tainted_vars: set[str],
+        module_aliases: dict[str, str],
+        function_aliases: dict[str, tuple[str, str]],
+        request_names: set[str],
+        argv_names: set[str],
+    ) -> None:
+        """Evaluate if call passes tainted input to eval() or exec()."""
+        target_mod: str | None = None
+        target_func: str | None = None
+
+        if isinstance(call.func, ast.Name):
+            fname = call.func.id
+            if fname in function_aliases:
+                target_mod, target_func = function_aliases[fname]
+            else:
+                target_func = fname
+        elif isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name):
+            target_mod = module_aliases.get(call.func.value.id, call.func.value.id)
+            target_func = call.func.attr
+
+        if target_func not in ("eval", "exec"):
+            return
+        if target_mod not in (None, "", "builtins"):
+            return
+
+        code_arg = call.args[0] if call.args else None
+        if code_arg is None or not is_expr_tainted(
+            code_arg, tainted_vars, request_names, argv_names, module_aliases
+        ):
+            return
+
+        col_offset = getattr(call, "col_offset", 0)
+        call_key = (call.lineno, col_offset)
+        if call_key in self._seen_code_calls:
+            return
+        self._seen_code_calls.add(call_key)
+
+        evidence = self._format_evidence(call)
+        fp = compute_fingerprint(
+            rule_id="SAST003",
+            file_path=self.file.rel_path,
+            line_number=call.lineno,
+            identity_hint=f"col:{col_offset}",
+        )
+        self.code_findings.append(
+            Finding(
+                rule_id="SAST003",
+                title="Python Code Injection via eval/exec",
+                description=(
+                    f"Unsanitized dynamic value passed to {target_func}(), enabling arbitrary Python code execution."
+                ),
+                severity=Severity.CRITICAL,
+                confidence=Confidence.HIGH,
+                category=FindingCategory.SAST,
+                file_path=self.file.rel_path,
+                line_number=call.lineno,
+                evidence=evidence,
+                impact=(
+                    "An attacker can execute arbitrary Python code in the application process, "
+                    "compromising the host, secrets, and connected databases."
+                ),
+                remediation=(
+                    "Avoid eval() and exec() on untrusted input. Use ast.literal_eval() for safe "
+                    "data parsing, or explicit dispatch tables/parsers."
+                ),
+                references=[
+                    "https://cwe.mitre.org/data/definitions/95.html",
+                    "https://docs.python.org/3/library/ast.html#ast.literal_eval",
+                ],
+                fingerprint=fp,
+                detected_by="caulk-engine",
+            )
+        )
+
+    def _evaluate_deser_sink(
+        self,
+        call: ast.Call,
+        tainted_vars: set[str],
+        module_aliases: dict[str, str],
+        function_aliases: dict[str, tuple[str, str]],
+        request_names: set[str],
+        argv_names: set[str],
+    ) -> None:
+        """Evaluate if call performs unsafe deserialization (pickle/marshal/yaml.load)."""
+        target_mod: str | None = None
+        target_func: str | None = None
+
+        if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name):
+            target_mod = module_aliases.get(call.func.value.id, call.func.value.id)
+            target_func = call.func.attr
+        elif isinstance(call.func, ast.Name):
+            fname = call.func.id
+            if fname in function_aliases:
+                target_mod, target_func = function_aliases[fname]
+
+        if not target_mod or not target_func:
+            return
+
+        is_unsafe_yaml = False
+        is_tainted_pickle = False
+
+        if target_mod == "yaml" and target_func == "load":
+            safe_loaders = {"SafeLoader", "CSafeLoader", "BaseLoader"}
+            loader_node: ast.AST | None = call.args[1] if len(call.args) >= 2 else None
+            if loader_node is None:
+                for kw in call.keywords:
+                    if kw.arg == "Loader":
+                        loader_node = kw.value
+                        break
+
+            has_safe_loader = False
+            if loader_node is not None:
+                loader_name = ""
+                if isinstance(loader_node, ast.Name):
+                    if loader_node.id in function_aliases:
+                        loader_name = function_aliases[loader_node.id][1]
+                    else:
+                        loader_name = loader_node.id
+                elif isinstance(loader_node, ast.Attribute):
+                    loader_name = loader_node.attr
+                if loader_name in safe_loaders:
+                    has_safe_loader = True
+            if not has_safe_loader:
+                is_unsafe_yaml = True
+        elif (target_mod in ("pickle", "_pickle", "cPickle", "marshal")) and target_func in (
+            "load",
+            "loads",
+        ):
+            data_arg = call.args[0] if call.args else None
+            if data_arg is not None and is_expr_tainted(
+                data_arg, tainted_vars, request_names, argv_names, module_aliases
+            ):
+                is_tainted_pickle = True
+        else:
+            return
+
+        if not (is_unsafe_yaml or is_tainted_pickle):
+            return
+
+        col_offset = getattr(call, "col_offset", 0)
+        call_key = (call.lineno, col_offset)
+        if call_key in self._seen_deser_calls:
+            return
+        self._seen_deser_calls.add(call_key)
+
+        evidence = self._format_evidence(call)
+        fp = compute_fingerprint(
+            rule_id="SAST004",
+            file_path=self.file.rel_path,
+            line_number=call.lineno,
+            identity_hint=f"col:{col_offset}",
+        )
+        self.deser_findings.append(
+            Finding(
+                rule_id="SAST004",
+                title="Unsafe Deserialization",
+                description=(
+                    "Unsafe deserialization call (pickle/marshal on untrusted input or yaml.load without SafeLoader)."
+                ),
+                severity=Severity.HIGH,
+                confidence=Confidence.HIGH,
+                category=FindingCategory.SAST,
+                file_path=self.file.rel_path,
+                line_number=call.lineno,
+                evidence=evidence,
+                impact=(
+                    "Deserializing untrusted payloads with pickle, marshal, or unsafe YAML loaders "
+                    "allows attackers to trigger arbitrary code execution."
+                ),
+                remediation=(
+                    "Use JSON (json.loads) for untrusted data, or yaml.safe_load() / Loader=yaml.SafeLoader for YAML."
+                ),
+                references=[
+                    "https://cwe.mitre.org/data/definitions/502.html",
+                    "https://pyyaml.org/wiki/PyYAMLDocumentation",
+                ],
+                fingerprint=fp,
+                detected_by="caulk-engine",
+            )
+        )
+
     def _format_evidence(self, call: ast.Call) -> str:
         """Create bounded, safe evidence snippet for finding reporting."""
         raw_snippet = ""
@@ -1119,13 +1420,35 @@ def run_sast_analysis(
 
     tree = context.get_ast(file)
     if tree is None:
-        context._sast_cache[file.path] = ([], [])
+        _lru_set(context._sast_cache, file.path, ([], []), context.max_cache_entries)
+        _lru_set(context._sast_ext_cache, file.path, ([], []), context.max_cache_entries)
         return ([], [])
 
     analyzer = PythonASTSecurityAnalyzer(file, context)
     sql_findings, shell_findings = analyzer.analyze(tree)
-    context._sast_cache[file.path] = (list(sql_findings), list(shell_findings))
+    _lru_set(
+        context._sast_cache,
+        file.path,
+        (list(sql_findings), list(shell_findings)),
+        context.max_cache_entries,
+    )
+    _lru_set(
+        context._sast_ext_cache,
+        file.path,
+        (list(analyzer.code_findings), list(analyzer.deser_findings)),
+        context.max_cache_entries,
+    )
     return list(sql_findings), list(shell_findings)
+
+
+def run_extended_sast_analysis(
+    file: DiscoveredFile, context: ScanContext
+) -> tuple[list[Finding], list[Finding]]:
+    """Return SAST003 (code injection) and SAST004 (unsafe deserialization) findings."""
+    if file.path not in context._sast_ext_cache:
+        run_sast_analysis(file, context)
+    code_f, deser_f = context._sast_ext_cache.get(file.path, ([], []))
+    return list(code_f), list(deser_f)
 
 
 class SQLInjectionRule(Rule):
@@ -1174,3 +1497,53 @@ class ShellCommandInjectionRule(Rule):
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         _, shell_findings = run_sast_analysis(file, context)
         return list(shell_findings)
+
+
+class CodeInjectionRule(Rule):
+    """Detects untrusted input reaching eval() or exec()."""
+
+    rule_id = "SAST003"
+    title = "Python Code Injection via eval/exec"
+    description = (
+        "Unsanitized dynamic value passed to eval() or exec(), enabling arbitrary code execution."
+    )
+    severity = Severity.CRITICAL
+    confidence = Confidence.HIGH
+    category = FindingCategory.SAST
+    impact = "An attacker can execute arbitrary Python code in the application process."
+    remediation = (
+        "Avoid eval() and exec() on untrusted input. Use ast.literal_eval() for safe data parsing."
+    )
+    references = [
+        "https://cwe.mitre.org/data/definitions/95.html",
+        "https://docs.python.org/3/library/ast.html#ast.literal_eval",
+    ]
+    file_patterns = ["*.py"]
+    supported_ecosystems: list[str] = []
+
+    def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
+        code_findings, _ = run_extended_sast_analysis(file, context)
+        return list(code_findings)
+
+
+class UnsafeDeserializationRule(Rule):
+    """Detects unsafe pickle/marshal deserialization or yaml.load without SafeLoader."""
+
+    rule_id = "SAST004"
+    title = "Unsafe Deserialization"
+    description = "Unsafe deserialization call (pickle/marshal on untrusted input or yaml.load without SafeLoader)."
+    severity = Severity.HIGH
+    confidence = Confidence.HIGH
+    category = FindingCategory.SAST
+    impact = "Deserializing untrusted payloads with pickle, marshal, or unsafe YAML loaders allows arbitrary code execution."
+    remediation = "Use json.loads() for untrusted data, or yaml.safe_load() / Loader=yaml.SafeLoader for YAML."
+    references = [
+        "https://cwe.mitre.org/data/definitions/502.html",
+        "https://pyyaml.org/wiki/PyYAMLDocumentation",
+    ]
+    file_patterns = ["*.py"]
+    supported_ecosystems: list[str] = []
+
+    def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
+        _, deser_findings = run_extended_sast_analysis(file, context)
+        return list(deser_findings)

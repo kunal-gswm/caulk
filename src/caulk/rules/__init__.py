@@ -14,8 +14,10 @@ from caulk.rules.dependencies import (
     UnpinnedDependencyRule,
 )
 from caulk.rules.python_sast import (
+    CodeInjectionRule,
     ShellCommandInjectionRule,
     SQLInjectionRule,
+    UnsafeDeserializationRule,
 )
 from caulk.rules.registry import RuleRegistry, registry
 from caulk.rules.secrets import (
@@ -25,6 +27,7 @@ from caulk.rules.secrets import (
     GoogleAPIKeyRule,
     HardcodedCredentialAssignmentRule,
     PrivateKeyRule,
+    ProviderTokenRule,
     SensitiveEnvFileRule,
     SlackWebhookRule,
 )
@@ -40,6 +43,7 @@ DEFAULT_RULES: list[Rule] = [
     DatabaseConnectionStringRule(),
     HardcodedCredentialAssignmentRule(),
     SensitiveEnvFileRule(),
+    ProviderTokenRule(),
     # Configuration rules
     DebugModeRule(),
     PermissiveCORSRule(),
@@ -51,6 +55,8 @@ DEFAULT_RULES: list[Rule] = [
     # SAST rules
     SQLInjectionRule(),
     ShellCommandInjectionRule(),
+    CodeInjectionRule(),
+    UnsafeDeserializationRule(),
 ]
 
 
@@ -66,12 +72,15 @@ def register_default_rules(reg: RuleRegistry | None = None) -> None:
 register_default_rules()
 
 __all__ = [
+    "CodeInjectionRule",
     "DEFAULT_RULES",
+    "ProviderTokenRule",
     "Rule",
     "RuleRegistry",
     "ScanContext",
     "ShellCommandInjectionRule",
     "SQLInjectionRule",
+    "UnsafeDeserializationRule",
     "register_default_rules",
     "registry",
 ]

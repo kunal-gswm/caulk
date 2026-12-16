@@ -1,0 +1,7 @@
+- id: caulk-scan
+  name: Caulk Security Scanner
+  description: Deterministic offline security scan (secrets, config, dependencies, Python SAST)
+  entry: caulk-security scan .
+  language: python
+  pass_filenames: false
+  always_run: true

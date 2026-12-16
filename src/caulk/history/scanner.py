@@ -97,12 +97,13 @@ class GitHistoryScanner:
         self.ref = ref
         self.timeout_seconds = timeout_seconds
 
-        # Build exclusion list
-        self.exclusions: list[str] = list(DEFAULT_EXCLUDED_PATTERNS)
-        if self.config.exclude_patterns:
-            self.exclusions.extend(self.config.exclude_patterns)
-        if extra_exclusions:
-            self.exclusions.extend(extra_exclusions)
+        # Build deduplicated exclusion list
+        base_exclusions = (
+            list(self.config.exclude_patterns)
+            if self.config.exclude_patterns
+            else list(DEFAULT_EXCLUDED_PATTERNS)
+        )
+        self.exclusions: list[str] = list(dict.fromkeys(base_exclusions + (extra_exclusions or [])))
 
         # Initialize secret rules registry
         self.registry = RuleRegistry()
@@ -116,6 +117,8 @@ class GitHistoryScanner:
 
         # Caches and counters
         self._blob_cache: dict[str, list[FindingTemplate]] = {}
+        self._env_blob_cache: dict[tuple[str, str], list[FindingTemplate]] = {}
+        self._blob_text_cache: dict[str, str] = {}
         self._blobs_scanned: int = 0
         self._blobs_cached: int = 0
         self._blobs_skipped_binary: int = 0
@@ -143,9 +146,51 @@ class GitHistoryScanner:
             size_bytes=0,
         )
 
+        env_applicable = self.env_rule is not None and self.env_rule.applies_to_file(
+            discovered_file
+        )
+
         if blob_sha in self._blob_cache:
             self._blobs_cached += 1
-            return list(self._blob_cache[blob_sha])
+            templates = list(self._blob_cache[blob_sha])
+            if env_applicable and self.env_rule is not None:
+                env_key = (blob_sha, rel_path)
+                if env_key in self._env_blob_cache:
+                    templates.extend(self._env_blob_cache[env_key])
+                elif blob_sha in self._blob_text_cache:
+                    cached_text = self._blob_text_cache[blob_sha]
+                    env_ctx = ScanContext(
+                        inventory=ProjectInventory(
+                            root_path=self.repo_path, files=[discovered_file]
+                        ),
+                        config=self.config,
+                        _file_cache={fake_path: cached_text},
+                        _line_cache={fake_path: cached_text.splitlines()},
+                    )
+                    env_templates: list[FindingTemplate] = []
+                    try:
+                        for f in self.env_rule.scan_file(discovered_file, env_ctx):
+                            env_templates.append(
+                                FindingTemplate(
+                                    rule_id=f.rule_id,
+                                    title=f.title,
+                                    description=f.description,
+                                    severity=f.severity,
+                                    confidence=f.confidence,
+                                    category=f.category,
+                                    line_number=f.line_number,
+                                    evidence=sanitize_evidence(f.evidence),
+                                    impact=f.impact,
+                                    references=tuple(f.references),
+                                )
+                            )
+                        self._env_blob_cache[env_key] = env_templates
+                        templates.extend(env_templates)
+                    except Exception as err:
+                        err_msg = f"Rule {self.env_rule.rule_id} failed on '{rel_path}' ({blob_sha[:8]}): {type(err).__name__}"
+                        if err_msg not in errors:
+                            errors.append(err_msg)
+            return templates
 
         read_res = blob_reader.read_blob(blob_sha, max_size=self.max_blob_size)
 
@@ -197,13 +242,14 @@ class GitHistoryScanner:
             _line_cache={fake_path: text.splitlines()},
         )
 
-        templates: list[FindingTemplate] = []
+        content_templates: list[FindingTemplate] = []
+        rule_failed = False
         for rule in self.content_rules:
             try:
                 rule_findings = rule.scan_file(discovered_file, context)
                 for f in rule_findings:
                     cleaned_ev = sanitize_evidence(f.evidence)
-                    templates.append(
+                    content_templates.append(
                         FindingTemplate(
                             rule_id=f.rule_id,
                             title=f.title,
@@ -217,15 +263,25 @@ class GitHistoryScanner:
                             references=tuple(f.references),
                         )
                     )
-            except Exception:
-                continue
+            except Exception as err:
+                rule_failed = True
+                err_msg = f"Rule {rule.rule_id} failed on '{rel_path}' ({blob_sha[:8]}): {type(err).__name__}"
+                if err_msg not in errors:
+                    errors.append(err_msg)
 
-        # Check path-specific SensitiveEnvFileRule if applicable
-        if self.env_rule is not None and self.env_rule.applies_to_file(discovered_file):
+        if not rule_failed:
+            self._blob_cache[blob_sha] = list(content_templates)
+            self._blob_text_cache[blob_sha] = text
+
+        templates = list(content_templates)
+
+        # Check path-specific SensitiveEnvFileRule separately (never cached under content blob_sha)
+        if env_applicable and self.env_rule is not None:
+            env_templates = []
             try:
                 for f in self.env_rule.scan_file(discovered_file, context):
                     cleaned_ev = sanitize_evidence(f.evidence)
-                    templates.append(
+                    env_templates.append(
                         FindingTemplate(
                             rule_id=f.rule_id,
                             title=f.title,
@@ -239,10 +295,13 @@ class GitHistoryScanner:
                             references=tuple(f.references),
                         )
                     )
-            except Exception:
-                pass
+                self._env_blob_cache[(blob_sha, rel_path)] = list(env_templates)
+                templates.extend(env_templates)
+            except Exception as err:
+                err_msg = f"Rule {self.env_rule.rule_id} failed on '{rel_path}' ({blob_sha[:8]}): {type(err).__name__}"
+                if err_msg not in errors:
+                    errors.append(err_msg)
 
-        self._blob_cache[blob_sha] = list(templates)
         return templates
 
     def scan(
@@ -399,6 +458,7 @@ class GitHistoryScanner:
         # Any shallow clone, coverage gap, missing object, corrupt object, or read error marks scan incomplete
         if (
             is_shallow
+            or bool(errors)
             or self._blobs_skipped_oversized > 0
             or self._blobs_missing > 0
             or self._blobs_corrupt > 0

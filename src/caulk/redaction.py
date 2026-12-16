@@ -8,34 +8,30 @@ from __future__ import annotations
 
 import re
 
-# Known secret signatures for global redaction passes
-_REDACTION_PATTERNS = [
-    # AWS Access Key IDs
-    (re.compile(r"\b((?:AKIA|ASIA)[0-9A-Z]{16})\b"), r"\1"),
-    # GitHub personal access tokens
-    (re.compile(r"\b(ghp_[A-Za-z0-9_]{36,})\b"), "ghp"),
-    (re.compile(r"\b(github_pat_[A-Za-z0-9_]{82})\b"), "github_pat"),
-    # Generic slack webhooks
-    (
-        re.compile(r"(https://hooks\.slack\.com/services/T[0-9A-Z_]+/B[0-9A-Z_]+/)[0-9A-Za-z_]+"),
-        r"\1[REDACTED]",
-    ),
-    # Connection string credentials: scheme://user:pass@host
-    (
-        re.compile(r"([a-zA-Z][a-zA-Z0-9+\-.]*://[^:\s@]+):([^@\s]+)@"),
-        r"\1:[REDACTED]@",
-    ),
-    # Google API Key
-    (re.compile(r"\b(AIza[0-9A-Za-z\-_]{35})\b"), "AIza"),
-    # Private Key material lines
-    (
-        re.compile(
-            r"-----BEGIN [A-Z ]+ PRIVATE KEY-----.*?-----END [A-Z ]+ PRIVATE KEY-----",
-            re.DOTALL,
-        ),
-        "-----BEGIN PRIVATE KEY-----\n[REDACTED PRIVATE KEY MATERIAL]\n-----END PRIVATE KEY-----",
-    ),
-]
+_PRIVATE_KEY_HEADER_RE = re.compile(
+    r"-----BEGIN\s+(?:RSA|DSA|EC|OPENSSH|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY-----",
+    re.IGNORECASE,
+)
+_PRIVATE_KEY_BLOCK_RE = re.compile(
+    r"-----BEGIN(?:\s+[A-Z0-9]+)*\s+PRIVATE\s+KEY-----.*?-----END(?:\s+[A-Z0-9]+)*\s+PRIVATE\s+KEY-----",
+    re.DOTALL | re.IGNORECASE,
+)
+
+_SENSITIVE_KEY_SUFFIXES = (
+    r"(?:[A-Za-z0-9]+_)*(?:"
+    r"password|passwd|api_key|secret_key|auth_token|access_token|"
+    r"private_key|client_secret|jwt_secret|secret|token|credential"
+    r")"
+)
+_QUOTED_ASSIGN_RE = re.compile(
+    rf"(?:^|(?<=[^A-Za-z0-9_]))([\"']?)({_SENSITIVE_KEY_SUFFIXES})\1(\s*[:=]\s*)([\"'])([^\"'\r\n]{{6,}})\4",
+    re.IGNORECASE,
+)
+_UNQUOTED_ASSIGN_RE = re.compile(
+    rf"(?:^|(?<=[\s{{,;]))({_SENSITIVE_KEY_SUFFIXES})(\s*[:=]\s*)([^\s\"'#,\}}]+)(?!\s*[:=])",
+    re.IGNORECASE,
+)
+_UNQUOTED_SKIP_VALUES = {"null", "none", "true", "false", "undefined", "[redacted]", "[empty]"}
 
 
 def mask_secret(secret: str, unmasked_prefix: int = 4, unmasked_suffix: int = 2) -> str:
@@ -71,6 +67,12 @@ def redact_line(line: str) -> str:
     """Sanitize a code or log line by replacing known secret tokens with masked versions."""
     sanitized = line
 
+    # 0. Private key headers
+    sanitized = _PRIVATE_KEY_HEADER_RE.sub(
+        "-----BEGIN [PRIVATE KEY HEADER]----- [REDACTED]",
+        sanitized,
+    )
+
     # 1. AWS Key
     sanitized = re.sub(
         r"\b(AKIA|ASIA)([0-9A-Z]{16})\b",
@@ -89,6 +91,11 @@ def redact_line(line: str) -> str:
         r"\1[REDACTED_TOKEN]",
         sanitized,
     )
+    sanitized = re.sub(
+        r"\b(gho_|ghs_)[A-Za-z0-9_]{36,}\b",
+        r"\1[REDACTED_TOKEN]",
+        sanitized,
+    )
 
     # 3. Google API Key
     sanitized = re.sub(
@@ -97,38 +104,73 @@ def redact_line(line: str) -> str:
         sanitized,
     )
 
-    # 4. Slack webhooks
+    # 4. Provider token prefixes (Stripe, Slack bot/user, PyPI, npm)
+    sanitized = re.sub(
+        r"\b(sk_live_|rk_live_)[A-Za-z0-9]{16,}\b",
+        r"\1[REDACTED_KEY]",
+        sanitized,
+    )
+    sanitized = re.sub(
+        r"\b(xox[bpoas]-)[A-Za-z0-9\-]{10,}\b",
+        r"\1[REDACTED_TOKEN]",
+        sanitized,
+    )
+    sanitized = re.sub(
+        r"\b(pypi-|npm_)[A-Za-z0-9_\-]{16,}\b",
+        r"\1[REDACTED_TOKEN]",
+        sanitized,
+    )
+
+    # 5. Slack webhooks
     sanitized = re.sub(
         r"(https://hooks\.slack\.com/services/T[0-9A-Z_]+/B[0-9A-Z_]+/)[0-9A-Za-z_]+",
         r"\1[REDACTED_WEBHOOK]",
         sanitized,
     )
 
-    # 5. Connection string credentials
+    # 6. Connection string credentials
     sanitized = redact_connection_string(sanitized)
 
-    # 6. Common credential assignments in code: (password|api_key|token|secret)\s*=\s*['"]...['"]
-    def _mask_assignment(m: re.Match[str]) -> str:
-        key = m.group(1)
-        sep = m.group(2)
-        quote = m.group(3)
-        val = m.group(4)
+    # 7. Quoted credential assignments in code / JSON / YAML
+    def _mask_quoted(m: re.Match[str]) -> str:
+        key_quote, key, sep, quote, val = (
+            m.group(1),
+            m.group(2),
+            m.group(3),
+            m.group(4),
+            m.group(5),
+        )
+        if val.startswith(("${", "{{", "<")) or val.lower() in _UNQUOTED_SKIP_VALUES:
+            return m.group(0)
+        if "[REDACTED" in val or "****" in val:
+            return m.group(0)
         masked_val = mask_secret(val, unmasked_prefix=2, unmasked_suffix=2)
-        return f"{key}{sep}{quote}{masked_val}{quote}"
+        return f"{key_quote}{key}{key_quote}{sep}{quote}{masked_val}{quote}"
 
-    assign_pattern = re.compile(
-        r"""\b(password|passwd|api_key|secret_key|auth_token|access_token|private_key|client_secret)"""
-        r"""(\s*[:=]\s*)"""
-        r"""(['"])([^'"]{6,})\3""",
-        re.IGNORECASE,
-    )
-    sanitized = assign_pattern.sub(_mask_assignment, sanitized)
+    sanitized = _QUOTED_ASSIGN_RE.sub(_mask_quoted, sanitized)
+
+    # 8. Unquoted credential assignments in .env / YAML / config
+    def _mask_unquoted(m: re.Match[str]) -> str:
+        key, sep, val = m.group(1), m.group(2), m.group(3)
+        if len(val) < 6 or val.startswith(("$", "{{", "<")) or val.lower() in _UNQUOTED_SKIP_VALUES:
+            return m.group(0)
+        # Skip already-masked values
+        if "*" in val and ("[REDACTED" in val or val.count("*") >= 4):
+            return m.group(0)
+        masked_val = mask_secret(val, unmasked_prefix=2, unmasked_suffix=2)
+        return f"{key}{sep}{masked_val}"
+
+    sanitized = _UNQUOTED_ASSIGN_RE.sub(_mask_unquoted, sanitized)
 
     return sanitized
 
 
 def sanitize_evidence(evidence: str) -> str:
     """Sanitize multi-line evidence snippet to eliminate any credentials."""
-    lines = evidence.splitlines()
+    cleaned = _PRIVATE_KEY_BLOCK_RE.sub(
+        "-----BEGIN [PRIVATE KEY HEADER]-----\n[REDACTED PRIVATE KEY MATERIAL]\n-----END [PRIVATE KEY HEADER]-----",
+        evidence,
+    )
+    lines = cleaned.splitlines()
     sanitized_lines = [redact_line(ln) for ln in lines]
     return "\n".join(sanitized_lines)

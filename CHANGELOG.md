@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.4.0] - 2026-12-16
+
+### Added
+- **SARIF 2.1.0 Reporting (`--format sarif`):** Added `src/caulk/reporting/sarif.py` emitting SARIF v2.1.0 JSON compatible with GitHub Code Scanning.
+- **Pre-commit Hook Support:** Added `.pre-commit-hooks.yaml` (`caulk-scan`) for local developer workflows.
+- **Inline Rule Suppressions:** Added `# caulk: ignore <RULE_ID>` support in working-tree scans.
+- **High-Signal Detection Expansion:**
+  - `SAST003` (Python Code Injection): Detects untrusted input reaching `eval()` or `exec()`.
+  - `SAST004` (Unsafe Deserialization): Detects tainted `pickle`/`marshal` deserialization and `yaml.load()` without `SafeLoader`.
+  - `SEC009` (Provider Tokens): Detects Stripe live keys, Slack bot/user tokens, PyPI API tokens, and npm access tokens.
+  - Added `uv.lock` and `poetry.lock` TOML lockfile parsing for dependency inventory and `--check-vulns`.
+
+### Fixed
+- **Fail-Closed Error Handling:** Recorded diagnostics and marked scans incomplete (`is_complete = False`) when `Rule.scan_project()`, `ScanContext.read_text()`, or `GitHistoryScanner._get_blob_findings()` encounter unexpected exceptions, or when working-tree discovery skips oversized/unreadable files.
+- **OSV Advisory Hydration (`DEP003`):** Updated `OSVAdvisoryProvider` to hydrate minimal `/v1/querybatch` stubs via `/v1/vulns/{id}` with bounded retries, response caching, and explicit incomplete-scan error surfacing on hydration failure.
+- **`SEC007` & Redaction Hardening:** Fixed `\b` word-boundary misses on prefixed credential names (`db_password`, `admin_password`, `jwt_secret`, `aws_secret_key`, `stripe_api_key`), added unquoted/YAML/alpha-numeric credential detection, and expanded `redact_line()` / `sanitize_evidence()` to mask unquoted `.env`/YAML assignments, JSON keys, and multiline private key blocks.
+- **Git History `SEC008` Cache Key Isolation:** Separated path-dependent `.env` detection from content-only `blob_sha` caching so identical content in `.env.example` and `.env` is evaluated accurately in any traversal order.
+- **Python SAST Dataflow Fixes:** Added `ast.BoolOp`, comprehension (`ListComp`/`SetComp`/`DictComp`/`GeneratorExp`), `self.attr` assignment, `shell=use_shell` variable resolution, f-string nested literal SQL keyword extraction, and non-overwriting `if/else` literal merging.
+- **CLI & Config Reliability:** Wired `.caulk.toml` loading and `--no-progress` into `caulk-security history scan`, scoped `DEP002` missing-lockfile checks per package directory, added `pyproject.toml` checks to `DEP001`, removed over-broad default exclusions (`target`, `bin`, `out`, `vendor`), and bounded `ScanContext` caches with LRU eviction.
+
+---
+
 ## [0.3.0] - 2026-10-21
 
 ### Added

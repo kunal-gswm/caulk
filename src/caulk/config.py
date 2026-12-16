@@ -41,10 +41,6 @@ DEFAULT_EXCLUDED_PATTERNS: list[str] = [
     # Build artifacts
     "dist",
     "build",
-    "target",
-    "out",
-    "bin",
-    "obj",
     "vendor",
     # IDEs and editors
     ".idea",

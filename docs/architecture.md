@@ -20,10 +20,11 @@ flowchart TD
 
     subgraph RuleEngine ["Deterministic Rule Engine"]
         Scanner --> Registry[RuleRegistry: rules/registry.py]
-        Registry --> Secrets[Secret Rules: SEC001-008]
+        Registry --> Secrets[Secret Rules: SEC001-009]
         Registry --> ConfigRules[Config Rules: CFG001-004]
         Registry --> DepRules[Dependency Rules: DEP001-002]
-        Scanner --> Context[ScanContext & Cached File Reader]
+        Registry --> SastRules[Python SAST Rules: SAST001-004]
+        Scanner --> Context[ScanContext & Bounded LRU Cache]
     end
 
     subgraph Advisories ["Optional Advisory Provider"]
@@ -41,6 +42,7 @@ flowchart TD
     subgraph Reporting ["Output Renderers"]
         Scanner --> TerminalRep[Rich Terminal Output]
         Scanner --> JsonRep[Deterministic JSON Serialization]
+        Scanner --> SarifRep[SARIF 2.1.0 Serialization]
     end
 ```
 
