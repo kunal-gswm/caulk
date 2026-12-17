@@ -16,7 +16,7 @@ from pathlib import Path
 from caulk import __version__
 from caulk.config import CaulkConfig
 from caulk.discovery import discover_project
-from caulk.models import Finding, FindingCategory, ScanResult, ScanSummary, Severity
+from caulk.models import Confidence, Finding, FindingCategory, ScanResult, ScanSummary, Severity
 from caulk.redaction import sanitize_evidence
 from caulk.rules.advisories import OSVAdvisoryProvider
 from caulk.rules.base import ScanContext
@@ -25,6 +25,22 @@ from caulk.rules.registry import registry
 
 _INLINE_IGNORE_RE = re.compile(r"(?:^|\s)#\s*caulk:\s*ignore\s+([A-Za-z0-9_,\s]+)", re.IGNORECASE)
 _COMMENT_IGNORE_RE = re.compile(r"^#\s*caulk:\s*ignore\s+([A-Za-z0-9_,\s]+)", re.IGNORECASE)
+
+
+_TEST_FIXTURE_DIRS = frozenset(
+    {"test", "tests", "testing", "__tests__", "spec", "specs", "fixture", "fixtures"}
+)
+
+
+def _is_test_fixture_path(rel_path: str) -> bool:
+    """Return True if rel_path resides in a test or fixture path."""
+    parts = [p.lower() for p in Path(rel_path).parts]
+    return any(
+        part in _TEST_FIXTURE_DIRS
+        or part.startswith("test_")
+        or part.endswith(("_test.py", "_tests.py"))
+        for part in parts
+    )
 
 
 def _extract_ignored_ids(match: re.Match[str]) -> set[str]:
@@ -172,13 +188,19 @@ class CaulkScanner:
         sanitized_findings: list[Finding] = []
         for f in active_raw_findings:
             cleaned_evidence = sanitize_evidence(f.evidence)
+            adj_severity = f.severity
+            adj_confidence = f.confidence
+            if _is_test_fixture_path(f.file_path):
+                adj_confidence = Confidence.LOW
+                if f.category == FindingCategory.CONFIGURATION and f.severity > Severity.LOW:
+                    adj_severity = Severity.LOW
             # Recreate with cleaned evidence to ensure no leaks
             cleaned_finding = Finding(
                 rule_id=f.rule_id,
                 title=f.title,
                 description=f.description,
-                severity=f.severity,
-                confidence=f.confidence,
+                severity=adj_severity,
+                confidence=adj_confidence,
                 category=f.category,
                 file_path=f.file_path,
                 line_number=f.line_number,
