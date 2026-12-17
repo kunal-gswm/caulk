@@ -6,6 +6,7 @@ Heuristics suppress obvious examples, placeholders, and dummy values.
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 from pathlib import Path
@@ -609,8 +610,39 @@ class HardcodedCredentialAssignmentRule(Rule):
 
         findings: list[Finding] = []
         lines = context.get_lines(file)
+        flagged_lines: set[int] = set()
+
+        if ext == ".py":
+            tree = context.get_ast(file)
+            if tree is not None:
+                for node in ast.walk(tree):
+                    if (
+                        isinstance(node, ast.AnnAssign)
+                        and isinstance(node.target, ast.Name)
+                        and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, str)
+                        and len(node.value.value) >= 12
+                    ):
+                        var_name = node.target.id
+                        value = node.value.value
+                        if is_sensitive_credential_name(var_name) and self._is_plausible_secret(
+                            value
+                        ):
+                            ln = node.lineno
+                            if ln not in flagged_lines and 1 <= ln <= len(lines):
+                                flagged_lines.add(ln)
+                                masked_line = redact_line(lines[ln - 1].strip())
+                                findings.append(
+                                    self.create_finding(
+                                        file_path=file.rel_path,
+                                        line_number=ln,
+                                        evidence=f"Credential assignment '{var_name}': {masked_line}",
+                                    )
+                                )
 
         for line_num, line in enumerate(lines, start=1):
+            if line_num in flagged_lines:
+                continue
             stripped = line.strip()
             if stripped.startswith("#"):
                 continue
