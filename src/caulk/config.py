@@ -89,7 +89,7 @@ class CaulkConfig:
     fail_threshold: Severity = Severity.HIGH
     max_file_size_bytes: int = 2 * 1024 * 1024  # 2 MB
     max_directory_depth: int = 30
-    exclude_patterns: list[str] = field(default_factory=list)
+    exclude_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDED_PATTERNS))
     enable_advisories: bool = False
     disabled_rules: set[str] = field(default_factory=set)
     config_file_path: Path | None = None

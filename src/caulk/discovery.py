@@ -196,16 +196,6 @@ def discover_project(
                 )
                 continue
 
-            # Size limit check
-            if stat_result.st_size > cfg.max_file_size_bytes:
-                inventory.skipped.append(
-                    SkippedFile(
-                        rel_path=rel_f,
-                        reason=f"file_too_large_{stat_result.st_size}_bytes",
-                    )
-                )
-                continue
-
             # Empty files can be recorded without binary check
             if stat_result.st_size == 0:
                 inventory.files.append(
@@ -217,7 +207,7 @@ def discover_project(
                 )
                 continue
 
-            # Binary check on sample
+            # Binary check on sample before size limit so large binary assets skip cleanly
             try:
                 with open(file_path, "rb") as bf:
                     sample = bf.read(min(8192, stat_result.st_size))
@@ -227,6 +217,16 @@ def discover_project(
             except (OSError, PermissionError) as err:
                 inventory.skipped.append(
                     SkippedFile(rel_path=rel_f, reason=f"read_error_{type(err).__name__}")
+                )
+                continue
+
+            # Size limit check for non-binary files
+            if stat_result.st_size > cfg.max_file_size_bytes:
+                inventory.skipped.append(
+                    SkippedFile(
+                        rel_path=rel_f,
+                        reason=f"file_too_large_{stat_result.st_size}_bytes",
+                    )
                 )
                 continue
 
