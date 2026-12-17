@@ -166,6 +166,7 @@ class GitHistoryScanner:
                         config=self.config,
                         _file_cache={fake_path: cached_text},
                         _line_cache={fake_path: cached_text.splitlines()},
+                        is_history_scan=True,
                     )
                     env_templates: list[FindingTemplate] = []
                     try:
@@ -240,6 +241,7 @@ class GitHistoryScanner:
             config=self.config,
             _file_cache={fake_path: text},
             _line_cache={fake_path: text.splitlines()},
+            is_history_scan=True,
         )
 
         content_templates: list[FindingTemplate] = []

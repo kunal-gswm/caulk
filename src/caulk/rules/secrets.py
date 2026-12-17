@@ -383,6 +383,13 @@ class DatabaseConnectionStringRule(Rule):
         re.IGNORECASE,
     )
 
+    @staticmethod
+    def _extract_host_only(host: str) -> str:
+        """Extract hostname/IP from host[:port], handling bracketed IPv6 literals."""
+        if host.startswith("[") and "]" in host:
+            return host[1 : host.index("]")].lower()
+        return host.split(":", 1)[0].lower()
+
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         findings: list[Finding] = []
         lines = context.get_lines(file)
@@ -399,8 +406,13 @@ class DatabaseConnectionStringRule(Rule):
                     continue
                 if any(dummy in raw_match.lower() for dummy in DUMMY_CONNECTION_PATTERNS):
                     continue
-                host_only = host.split(":", 1)[0].lower()
-                if host_only in ("localhost", "127.0.0.1", "0.0.0.0") and password.lower() in (
+                host_only = self._extract_host_only(host)
+                if host_only in (
+                    "localhost",
+                    "127.0.0.1",
+                    "0.0.0.0",
+                    "::1",
+                ) and password.lower() in (
                     "root",
                     "password",
                     "postgres",
@@ -603,8 +615,13 @@ class SensitiveEnvFileRule(Rule):
         )
 
     @staticmethod
-    def _classify_git_status(root_path: Path, rel_path: str) -> str:
-        """Determine whether rel_path is git-tracked, git-ignored, untracked, or unverified."""
+    def _load_repo_git_state(
+        root_path: Path, context: ScanContext
+    ) -> tuple[bool, set[str], set[str]]:
+        """Query and cache tracked and ignored paths once per ScanContext."""
+        if context._repo_git_env_state is not None:
+            return context._repo_git_env_state
+
         try:
             inside = subprocess.run(
                 ["git", "-C", str(root_path), "rev-parse", "--is-inside-work-tree"],
@@ -614,32 +631,62 @@ class SensitiveEnvFileRule(Rule):
                 timeout=5,
             )
             if inside.returncode != 0 or inside.stdout.strip().lower() != "true":
-                return "unverified"
+                state: tuple[bool, set[str], set[str]] = (False, set(), set())
+                context._repo_git_env_state = state
+                return state
 
-            ignored = subprocess.run(
-                ["git", "-C", str(root_path), "check-ignore", "-q", "--", rel_path],
+            tracked_res = subprocess.run(
+                ["git", "-C", str(root_path), "ls-files", "-z"],
                 check=False,
                 capture_output=True,
                 text=True,
                 timeout=5,
             )
-            if ignored.returncode == 0:
-                return "ignored"
-
-            tracked = subprocess.run(
-                ["git", "-C", str(root_path), "ls-files", "--error-unmatch", "--", rel_path],
+            ignored_res = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(root_path),
+                    "ls-files",
+                    "--others",
+                    "--ignored",
+                    "--exclude-standard",
+                    "-z",
+                ],
                 check=False,
                 capture_output=True,
                 text=True,
                 timeout=5,
             )
-            if tracked.returncode == 0:
-                return "tracked"
-            if tracked.returncode == 1:
-                return "untracked"
-            return "unverified"
+            if tracked_res.returncode != 0 or ignored_res.returncode != 0:
+                state = (False, set(), set())
+                context._repo_git_env_state = state
+                return state
+
+            tracked_set = {p for p in tracked_res.stdout.split("\0") if p}
+            ignored_set = {p for p in ignored_res.stdout.split("\0") if p}
+            state = (True, tracked_set, ignored_set)
+            context._repo_git_env_state = state
+            return state
         except (OSError, subprocess.TimeoutExpired):
+            state = (False, set(), set())
+            context._repo_git_env_state = state
+            return state
+
+    @classmethod
+    def _classify_git_status(cls, context: ScanContext, rel_path: str) -> str:
+        """Determine whether rel_path is git-tracked, git-ignored, untracked, or unverified."""
+        is_git, tracked_set, ignored_set = cls._load_repo_git_state(
+            context.inventory.root_path, context
+        )
+        if not is_git:
             return "unverified"
+        norm_rel = rel_path.replace("\\", "/")
+        if norm_rel in tracked_set:
+            return "tracked"
+        if norm_rel in ignored_set:
+            return "ignored"
+        return "untracked"
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         if not self.applies_to_file(file):
@@ -657,7 +704,18 @@ class SensitiveEnvFileRule(Rule):
         if not has_assignments:
             return []
 
-        git_status = self._classify_git_status(context.inventory.root_path, file.rel_path)
+        if context.is_history_scan:
+            return [
+                self.create_finding(
+                    file_path=file.rel_path,
+                    line_number=1,
+                    evidence=f"Environment file with active assignments committed in Git history: {file.rel_path}",
+                    title="Sensitive Environment File Committed in Git History",
+                    confidence=Confidence.CONFIRMED,
+                )
+            ]
+
+        git_status = self._classify_git_status(context, file.rel_path)
         if git_status == "ignored":
             return []
         if git_status == "tracked":

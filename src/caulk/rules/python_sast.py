@@ -174,6 +174,9 @@ _FLASK_ROUTE_PARAM_RE = re.compile(
 _FASTAPI_ROUTE_PARAM_RE = re.compile(r"\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?::[^}]*)?\}")
 _SAFE_FLASK_CONVERTERS = frozenset({"int", "float", "uuid"})
 _FASTAPI_INPUT_CONSTRUCTORS = frozenset({"Query", "Path", "Form", "Header", "Cookie", "Body"})
+_HTTP_ROUTE_DECORATOR_NAMES = frozenset(
+    {"route", "get", "post", "put", "patch", "delete", "options", "head", "api_route", "websocket"}
+)
 
 
 def _unwrap_sql_query_arg(expr: ast.AST) -> ast.AST:
@@ -218,6 +221,15 @@ def _extract_framework_tainted_params(
     # 1. Inspect route decorators (@app.route("/users/<name>"), @router.get("/items/{item_id}"))
     for dec in func_node.decorator_list:
         if not isinstance(dec, ast.Call):
+            continue
+        dec_name = (
+            dec.func.id
+            if isinstance(dec.func, ast.Name)
+            else dec.func.attr
+            if isinstance(dec.func, ast.Attribute)
+            else None
+        )
+        if dec_name not in _HTTP_ROUTE_DECORATOR_NAMES:
             continue
         route_strings: list[str] = []
         for dec_arg in dec.args:
@@ -636,10 +648,14 @@ class PythonASTSecurityAnalyzer:
         self._sql_finding_by_key: dict[tuple[int, int], Finding] = {}
         self._param_vars: set[str] = set()
         self._param_sql_vars: set[str] = set()
+        self._current_class_name: str | None = None
+        self._class_names: set[str] = set()
+        self._var_class_types: dict[str, str] = {}
         self._func_defs: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         self._callee_tainted_params: dict[str, set[str]] = {}
         self._func_contexts: list[
             tuple[
+                str,
                 ast.FunctionDef | ast.AsyncFunctionDef,
                 dict[str, str],
                 dict[str, tuple[str, str]],
@@ -648,16 +664,19 @@ class PythonASTSecurityAnalyzer:
             ]
         ] = []
 
-    def _collect_func_defs(self, stmts: list[ast.stmt]) -> None:
-        """Index function definitions in the module for bounded interprocedural taint flow."""
+    def _collect_func_defs(self, stmts: list[ast.stmt], class_name: str | None = None) -> None:
+        """Index function definitions by qualified name for bounded interprocedural taint flow."""
         for stmt in stmts:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self._func_defs[stmt.name] = stmt
+                qual_name = f"{class_name}.{stmt.name}" if class_name else stmt.name
+                self._func_defs[qual_name] = stmt
             elif isinstance(stmt, ast.ClassDef):
-                self._collect_func_defs(stmt.body)
+                self._class_names.add(stmt.name)
+                self._collect_func_defs(stmt.body, class_name=stmt.name)
 
     def _analyze_function(
         self,
+        qual_name: str,
         stmt: ast.FunctionDef | ast.AsyncFunctionDef,
         module_aliases: dict[str, str],
         function_aliases: dict[str, tuple[str, str]],
@@ -669,7 +688,7 @@ class PythonASTSecurityAnalyzer:
         saved_param_sql_vars = set(self._param_sql_vars)
         try:
             framework_tainted = _extract_framework_tainted_params(stmt)
-            call_tainted = set(self._callee_tainted_params.get(stmt.name, ()))
+            call_tainted = set(self._callee_tainted_params.get(qual_name, ()))
             initial_tainted = framework_tainted | call_tainted
             all_params = (
                 list(stmt.args.posonlyargs) + list(stmt.args.args) + list(stmt.args.kwonlyargs)
@@ -713,12 +732,20 @@ class PythonASTSecurityAnalyzer:
                     argv_names=argv_names,
                     truthy_vars=set(),
                 )
-                # Bounded interprocedural propagation (up to 2 passes)
-                for _ in range(2):
+                # Bounded fixed-point interprocedural propagation with early convergence
+                max_passes = min(16, max(8, len(self._func_contexts) + 1))
+                for _ in range(max_passes):
                     snapshot = {k: set(v) for k, v in self._callee_tainted_params.items()}
-                    for fn_node, m_al, f_al, req_n, arg_n in list(self._func_contexts):
-                        if self._callee_tainted_params.get(fn_node.name):
-                            self._analyze_function(fn_node, m_al, f_al, req_n, arg_n)
+                    for qual_name, fn_node, m_al, f_al, req_n, arg_n in list(self._func_contexts):
+                        if self._callee_tainted_params.get(qual_name):
+                            saved_cls = self._current_class_name
+                            self._current_class_name = (
+                                qual_name.split(".", 1)[0] if "." in qual_name else None
+                            )
+                            try:
+                                self._analyze_function(qual_name, fn_node, m_al, f_al, req_n, arg_n)
+                            finally:
+                                self._current_class_name = saved_cls
                     if self._callee_tainted_params == snapshot:
                         break
         except RecursionError:
@@ -770,30 +797,41 @@ class PythonASTSecurityAnalyzer:
                     if arg.arg in ("request", "req"):
                         func_req_names.add(arg.arg)
 
+                qual_name = (
+                    f"{self._current_class_name}.{stmt.name}"
+                    if self._current_class_name
+                    else stmt.name
+                )
                 ctx_entry = (
+                    qual_name,
                     stmt,
                     dict(module_aliases),
                     dict(function_aliases),
                     func_req_names,
                     set(argv_names),
                 )
-                if not any(existing[0] is stmt for existing in self._func_contexts):
+                if not any(existing[1] is stmt for existing in self._func_contexts):
                     self._func_contexts.append(ctx_entry)
                 self._analyze_function(*ctx_entry)
                 continue
 
             # 3. Class definitions
             if isinstance(stmt, ast.ClassDef):
-                self._analyze_statements(
-                    stmt.body,
-                    tainted_vars=set(),
-                    assigned_literals={},
-                    module_aliases=dict(module_aliases),
-                    function_aliases=dict(function_aliases),
-                    request_names=set(request_names),
-                    argv_names=set(argv_names),
-                    truthy_vars=set(),
-                )
+                saved_cls = self._current_class_name
+                self._current_class_name = stmt.name
+                try:
+                    self._analyze_statements(
+                        stmt.body,
+                        tainted_vars=set(),
+                        assigned_literals={},
+                        module_aliases=dict(module_aliases),
+                        function_aliases=dict(function_aliases),
+                        request_names=set(request_names),
+                        argv_names=set(argv_names),
+                        truthy_vars=set(),
+                    )
+                finally:
+                    self._current_class_name = saved_cls
                 continue
 
             # 4. Conditional branches: if / else
@@ -1064,6 +1102,15 @@ class PythonASTSecurityAnalyzer:
                         self._assign_target(target, is_t, lits, tainted_vars, assigned_literals)
                         if (
                             isinstance(target, ast.Name)
+                            and isinstance(stmt.value, ast.Call)
+                            and isinstance(stmt.value.func, ast.Name)
+                            and stmt.value.func.id in self._class_names
+                        ):
+                            self._var_class_types[target.id] = stmt.value.func.id
+                        elif isinstance(target, ast.Name):
+                            self._var_class_types.pop(target.id, None)
+                        if (
+                            isinstance(target, ast.Name)
                             and not is_t
                             and _is_dynamic_sql_param_expr(
                                 stmt.value, self._param_vars, self._param_sql_vars
@@ -1078,6 +1125,14 @@ class PythonASTSecurityAnalyzer:
                     )
                     lits = extract_literal_strings(stmt.value, assigned_literals)
                     self._assign_target(stmt.target, is_t, lits, tainted_vars, assigned_literals)
+                    if (
+                        isinstance(stmt.target, ast.Name)
+                        and not is_t
+                        and _is_dynamic_sql_param_expr(
+                            stmt.value, self._param_vars, self._param_sql_vars
+                        )
+                    ):
+                        self._param_sql_vars.add(stmt.target.id)
 
             elif isinstance(stmt, ast.AugAssign) and isinstance(stmt.target, ast.Name):
                 is_t = is_expr_tainted(
@@ -1163,6 +1218,10 @@ class PythonASTSecurityAnalyzer:
                 )
                 lits = extract_literal_strings(named.value, assigned_literals)
                 self._assign_target(named.target, is_t, lits, tainted_vars, assigned_literals)
+                if not is_t and _is_dynamic_sql_param_expr(
+                    named.value, self._param_vars, self._param_sql_vars
+                ):
+                    self._param_sql_vars.add(named.target.id)
 
         calls = self._collect_calls(node)
         for call in calls:
@@ -1235,13 +1294,17 @@ class PythonASTSecurityAnalyzer:
         skip_first = False
         if isinstance(call.func, ast.Name):
             fn_name = call.func.id
-        elif (
-            isinstance(call.func, ast.Attribute)
-            and isinstance(call.func.value, ast.Name)
-            and call.func.value.id in ("self", "cls")
-        ):
-            fn_name = call.func.attr
-            skip_first = True
+        elif isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name):
+            recv = call.func.value.id
+            if recv in ("self", "cls") and self._current_class_name:
+                fn_name = f"{self._current_class_name}.{call.func.attr}"
+                skip_first = True
+            elif recv in self._var_class_types:
+                fn_name = f"{self._var_class_types[recv]}.{call.func.attr}"
+                skip_first = True
+            elif recv in self._class_names:
+                fn_name = f"{recv}.{call.func.attr}"
+                skip_first = True
 
         if fn_name is None or fn_name not in self._func_defs:
             return

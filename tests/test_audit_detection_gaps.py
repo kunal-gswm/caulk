@@ -380,3 +380,181 @@ def test_reproducible_security_benchmark_corpus(tmp_path: Path, case_type: str) 
     assert (tp, fp, fn, tn) == (21, 0, 0, 21)
     assert precision == 1.0
     assert recall == 1.0
+
+
+def test_sec008_all_seven_scenarios_and_git_caching(tmp_path: Path) -> None:
+    """Test all 7 SEC008 scenarios plus O(1) Git subprocess caching per scan."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    (repo / ".gitignore").write_text(".env.ignored\n", encoding="utf-8")
+    (repo / ".env").write_text("SECRET_TOKEN=CommittedEnvSecretValue99\n", encoding="utf-8")
+    (repo / ".env.hist_ignored").write_text("SECRET_TOKEN=HistIgnoredSecret99\n", encoding="utf-8")
+    (repo / ".env.hist_deleted").write_text("SECRET_TOKEN=HistDeletedSecret99\n", encoding="utf-8")
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "add",
+            ".gitignore",
+            ".env",
+            ".env.hist_ignored",
+            ".env.hist_deleted",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "rm", ".env.hist_ignored", ".env.hist_deleted"],
+        check=True,
+        capture_output=True,
+    )
+    (repo / ".gitignore").write_text(".env.ignored\n.env.hist_ignored\n", encoding="utf-8")
+    subprocess.run(
+        ["git", "-C", str(repo), "add", ".gitignore"],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "remove historical envs"],
+        check=True,
+        capture_output=True,
+    )
+
+    # Working tree: untracked ignored + untracked non-ignored + multiple .env.* for caching check
+    (repo / ".env.ignored").write_text("SECRET_TOKEN=IgnoredEnvSecretValue99\n", encoding="utf-8")
+    (repo / ".env.local").write_text("SECRET_TOKEN=LocalUntrackedSecret99\n", encoding="utf-8")
+    (repo / ".env.production").write_text("SECRET_TOKEN=ProdUntrackedSecret99\n", encoding="utf-8")
+    (repo / ".env.staging").write_text("SECRET_TOKEN=StagingUntrackedSecret99\n", encoding="utf-8")
+
+    real_run = subprocess.run
+    with patch("caulk.rules.secrets.subprocess.run", wraps=real_run) as spy_run:
+        fs_res = CaulkScanner().scan(repo)
+        # 5 .env* files in repo -> at most 3 git commands total (cached per ScanContext)
+        assert spy_run.call_count <= 3
+
+    sec008_fs = {f.file_path: f for f in fs_res.findings if f.rule_id == "SEC008"}
+    assert sec008_fs[".env"].severity == Severity.HIGH
+    assert sec008_fs[".env"].confidence == Confidence.CONFIRMED
+    assert ".env.ignored" not in sec008_fs
+    assert sec008_fs[".env.local"].severity == Severity.MEDIUM
+    assert "Untracked" in sec008_fs[".env.local"].title
+
+    # History scan: both deleted-and-ignored and deleted-not-ignored must be HIGH/CONFIRMED history findings
+    hist_res = GitHistoryScanner(repo).scan()
+    hist_sec008 = {f.file_path: f for f in hist_res.findings if f.rule_id == "SEC008"}
+    assert ".env.hist_ignored" in hist_sec008
+    assert hist_sec008[".env.hist_ignored"].severity == Severity.HIGH
+    assert hist_sec008[".env.hist_ignored"].confidence == Confidence.CONFIRMED
+    assert "Git history" in hist_sec008[".env.hist_ignored"].evidence
+    assert ".env.hist_deleted" in hist_sec008
+    assert hist_sec008[".env.hist_deleted"].severity == Severity.HIGH
+    assert "Untracked" not in hist_sec008[".env.hist_deleted"].title
+
+
+def test_sast_annassign_namedexpr_4hop_class_isolation_and_non_http_decorators(
+    tmp_path: Path,
+) -> None:
+    """Verify AnnAssign, NamedExpr, 4-hop helpers, class isolation, recursion, and decorator scoping."""
+    code = """
+from flask import Flask, request
+import subprocess
+
+app = Flask(__name__)
+
+# AnnAssign & NamedExpr SQL parameter flows
+def ann_and_walrus(cursor, name):
+    q: str = "SELECT * FROM users WHERE name='" + name + "'"
+    cursor.execute(q)
+    if (stmt := f"DELETE FROM users WHERE name='{name}'"):
+        cursor.execute(stmt)
+
+def safe_ann_param(cursor, name):
+    q: str = "SELECT * FROM users WHERE name = %s"
+    cursor.execute(q, (name,))
+
+# 4-function helper chain (route -> h1 -> h2 -> h3 -> h4)
+def h4(cursor, val):
+    cursor.execute(f"SELECT * FROM t WHERE a={val}")
+    subprocess.run(val, shell=True)
+
+def h3(cursor, val):
+    h4(cursor, val)
+
+def h2(cursor, val):
+    h3(cursor, val)
+
+def h1(cursor, val):
+    h2(cursor, val)
+
+@app.route("/chain")
+def chain_route(cursor):
+    h1(cursor, request.args.get("v"))
+
+# Mutual recursion converges cleanly
+def rec_a(cursor, x, depth):
+    if depth > 0:
+        rec_b(cursor, x, depth - 1)
+
+def rec_b(cursor, x, depth):
+    if depth > 0:
+        rec_a(cursor, x, depth - 1)
+    cursor.execute(f"SELECT * FROM r WHERE x={x}")
+
+# Duplicate method names in separate classes must not leak taint across classes
+class SafeProcessor:
+    def process(self, cursor, val):
+        subprocess.run(val, shell=False)
+
+class VulnProcessor:
+    def process(self, cursor, val):
+        subprocess.run(val, shell=True)
+
+@app.route("/proc")
+def proc_route(cursor):
+    sp = SafeProcessor()
+    sp.process(cursor, request.args.get("x"))
+
+# Non-HTTP decorator with {param} / <param> must not taint parameter
+def cli_command(tpl):
+    return lambda fn: fn
+
+@cli_command("{target}")
+def non_web_cmd(target):
+    subprocess.run(target, shell=True)
+"""
+    (tmp_path / "sast_adv.py").write_text(code, encoding="utf-8")
+    res = CaulkScanner().scan(tmp_path)
+    assert res.errors == []
+
+    by_rule_line = {(f.rule_id, f.line_number): f for f in res.findings}
+    assert ("SAST001", 10) in by_rule_line
+    assert ("SAST001", 12) in by_rule_line
+    assert ("SAST001", 16) not in by_rule_line
+    assert by_rule_line[("SAST001", 20)].confidence == Confidence.HIGH
+    assert by_rule_line[("SAST002", 21)].confidence == Confidence.HIGH
+    # VulnProcessor.process must NOT be tainted by SafeProcessor().process(...)
+    assert ("SAST002", 52) not in by_rule_line
+    # Non-HTTP decorator must NOT taint target
+    assert ("SAST002", 65) not in by_rule_line
+
+
+def test_sec006_ipv4_ipv6_localhost_and_remote_hosts(tmp_path: Path) -> None:
+    """Verify SEC006 suppresses IPv4/IPv6 localhost dummy URIs while catching remote IPv4/IPv6."""
+    code = """
+LOCAL_V4 = "postgresql+psycopg2://postgres:postgres@127.0.0.1:5432/app"
+LOCAL_V6_PORT = "postgresql+psycopg2://postgres:postgres@[::1]:5432/app"
+LOCAL_V6 = "mongodb+srv://admin:password@[::1]/app"
+REMOTE_V6 = "postgresql+psycopg2://dbuser:RealSecret99@[2001:db8::1]:5432/app"
+REMOTE_V4 = "mongodb+srv://admin:RealSecret99@db.example.net/app"
+"""
+    (tmp_path / "uris.py").write_text(code, encoding="utf-8")
+    res = CaulkScanner().scan(tmp_path)
+    sec006_lines = {f.line_number for f in res.findings if f.rule_id == "SEC006"}
+    assert sec006_lines == {5, 6}
+    for f in res.findings:
+        assert "RealSecret99" not in f.evidence
