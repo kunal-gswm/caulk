@@ -58,8 +58,6 @@ DUMMY_SUBSTRINGS = (
     "not_a_real_secret",
     "do-not-use",
     "do_not_use",
-    "goes_here",
-    "goes-here",
 )
 
 DUMMY_CONNECTION_PATTERNS = [
@@ -98,8 +96,12 @@ def is_placeholder_string(value: str) -> bool:
     if val_lower.endswith("examplekey"):
         return True
 
-    if val_lower.startswith(("your_", "your-")) and any(
-        kw in val_lower for kw in ("key", "token", "secret", "password", "pass")
+    if not any(c.isdigit() for c in val_clean) and (
+        (
+            val_lower.startswith(("your_", "your-"))
+            and any(kw in val_lower for kw in ("key", "token", "secret", "password", "pass"))
+        )
+        or val_lower.endswith(("_goes_here", "-goes-here"))
     ):
         return True
 
@@ -561,8 +563,12 @@ class HardcodedCredentialAssignmentRule(Rule):
             return False
         if lowered.startswith(cls._PASSWORD_HASH_PREFIXES):
             return False
-        # Dotted Python/config paths (e.g. audio.tts.openai.api_key, allauth.account.forms.ChangePasswordForm)
-        if not value.startswith("eyJ") and cls._DOTTED_PATH_RE.match(value):
+        # Dotted Python/config paths without digits (e.g. audio.tts.openai.api_key, allauth.account.forms.ChangePasswordForm)
+        if (
+            not value.startswith("eyJ")
+            and not any(c.isdigit() for c in value)
+            and cls._DOTTED_PATH_RE.match(value)
+        ):
             return False
         # Relative URL routes (e.g. user/:id/set-password/)
         if ("/:" in value or "/{" in value or value.endswith("/")) and cls._ROUTE_PATH_RE.match(

@@ -29,6 +29,7 @@ _CREDENTIAL_TWO_TOKEN_SUFFIXES: frozenset[tuple[str, str]] = frozenset(
         ("private", "key"),
         ("access", "token"),
         ("jwt", "secret"),
+        ("jwt", "token"),
         ("access", "key"),
     }
 )
