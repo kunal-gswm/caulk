@@ -14,7 +14,7 @@ def test_default_config():
     """Default config has safe defaults and includes standard exclusions."""
     config = CaulkConfig.load()
     assert config.fail_threshold == Severity.HIGH
-    assert config.max_file_size_bytes == 2 * 1024 * 1024
+    assert config.max_file_size_bytes == 5 * 1024 * 1024
     assert config.max_directory_depth == 30
     assert config.enable_advisories is False
     assert ".git" in config.exclude_patterns
