@@ -18,7 +18,7 @@ from collections.abc import Callable
 from caulk.discovery import DiscoveredFile
 from caulk.models import Confidence, Finding, FindingCategory, Severity, compute_fingerprint
 from caulk.redaction import sanitize_evidence
-from caulk.rules.base import Rule, ScanContext, _lru_set
+from caulk.rules.base import Rule, ScanContext
 
 # Default module and symbol tracking
 DEFAULT_MODULE_ALIASES: dict[str, str] = {
@@ -1315,16 +1315,28 @@ class PythonASTSecurityAnalyzer:
                         tainted_vars.discard(elt_attr)
                     assigned_literals[elt_attr] = literals
 
-    def _collect_named_exprs(self, node: ast.AST) -> list[ast.NamedExpr]:
-        """Collect all ast.NamedExpr nodes not inside nested functions/classes."""
+    @staticmethod
+    def _collect_calls_and_named_exprs(
+        node: ast.AST,
+    ) -> tuple[list[ast.NamedExpr], list[ast.Call]]:
+        """Collect all NamedExpr and Call nodes in pre-order without entering nested defs/classes."""
         named_exprs: list[ast.NamedExpr] = []
-        if isinstance(node, ast.NamedExpr):
-            named_exprs.append(node)
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            named_exprs.extend(self._collect_named_exprs(child))
-        return named_exprs
+        calls: list[ast.Call] = []
+        stack: list[ast.AST] = [node]
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, ast.NamedExpr):
+                named_exprs.append(cur)
+            elif isinstance(cur, ast.Call):
+                calls.append(cur)
+            children = [
+                child
+                for child in ast.iter_child_nodes(cur)
+                if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            ]
+            if children:
+                stack.extend(reversed(children))
+        return named_exprs, calls
 
     def _check_calls_in_node(
         self,
@@ -1338,7 +1350,8 @@ class PythonASTSecurityAnalyzer:
         truthy_vars: set[str] | None = None,
     ) -> None:
         """Find and evaluate all Call nodes and NamedExpr nodes within an AST subtree."""
-        for named in self._collect_named_exprs(node):
+        named_exprs, calls = self._collect_calls_and_named_exprs(node)
+        for named in named_exprs:
             if isinstance(named.target, ast.Name):
                 is_t = is_expr_tainted(
                     named.value, tainted_vars, request_names, argv_names, module_aliases
@@ -1350,7 +1363,6 @@ class PythonASTSecurityAnalyzer:
                 ):
                     self._param_sql_vars.add(named.target.id)
 
-        calls = self._collect_calls(node)
         for call in calls:
             self._record_call_taint_edges(
                 call,
@@ -1396,17 +1408,6 @@ class PythonASTSecurityAnalyzer:
                 request_names,
                 argv_names,
             )
-
-    def _collect_calls(self, node: ast.AST) -> list[ast.Call]:
-        """Collect all ast.Call nodes that are not inside nested functions/classes."""
-        calls: list[ast.Call] = []
-        if isinstance(node, ast.Call):
-            calls.append(node)
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            calls.extend(self._collect_calls(child))
-        return calls
 
     def _resolve_call_target(
         self, call: ast.Call
@@ -1982,23 +1983,16 @@ def run_sast_analysis(
 
     tree = context.get_ast(file)
     if tree is None:
-        _lru_set(context._sast_cache, file.path, ([], []), context.max_cache_entries)
-        _lru_set(context._sast_ext_cache, file.path, ([], []), context.max_cache_entries)
+        context._sast_cache[file.path] = ([], [])
+        context._sast_ext_cache[file.path] = ([], [])
         return ([], [])
 
     analyzer = PythonASTSecurityAnalyzer(file, context)
     sql_findings, shell_findings = analyzer.analyze(tree)
-    _lru_set(
-        context._sast_cache,
-        file.path,
-        (list(sql_findings), list(shell_findings)),
-        context.max_cache_entries,
-    )
-    _lru_set(
-        context._sast_ext_cache,
-        file.path,
-        (list(analyzer.code_findings), list(analyzer.deser_findings)),
-        context.max_cache_entries,
+    context._sast_cache[file.path] = (list(sql_findings), list(shell_findings))
+    context._sast_ext_cache[file.path] = (
+        list(analyzer.code_findings),
+        list(analyzer.deser_findings),
     )
     return list(sql_findings), list(shell_findings)
 
