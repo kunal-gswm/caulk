@@ -7,6 +7,7 @@ Heuristics suppress obvious examples, placeholders, and dummy values.
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 from caulk.discovery import DiscoveredFile
@@ -378,7 +379,7 @@ class DatabaseConnectionStringRule(Rule):
     ]
 
     _PATTERN = re.compile(
-        r"""\b((?:postgres|postgresql|mysql|mongodb|redis|amqp|amqps)://)([^:\s@'"]+):([^@\s'"]+)@([^\s/'"]+)""",
+        r"""\b((?:postgres|postgresql|mysql|mongodb|redis|amqp|amqps)(?:\+[a-z0-9._-]+)?://)([^:\s@'"]+):([^@\s'"]+)@([^\s/'"]+)""",
         re.IGNORECASE,
     )
 
@@ -398,7 +399,8 @@ class DatabaseConnectionStringRule(Rule):
                     continue
                 if any(dummy in raw_match.lower() for dummy in DUMMY_CONNECTION_PATTERNS):
                     continue
-                if host.lower() in ("localhost", "127.0.0.1", "0.0.0.0") and password.lower() in (
+                host_only = host.split(":", 1)[0].lower()
+                if host_only in ("localhost", "127.0.0.1", "0.0.0.0") and password.lower() in (
                     "root",
                     "password",
                     "postgres",
@@ -447,8 +449,9 @@ class HardcodedCredentialAssignmentRule(Rule):
 
     _KEY_NAME_PATTERN = (
         r"(?:[A-Za-z0-9]+_)*(?:"
-        r"api_key|secret_key|client_secret|auth_token|private_key|"
-        r"access_token|password|passwd|jwt_secret"
+        r"api_key|apiKey|secret_key|secretKey|client_secret|clientSecret|"
+        r"auth_token|authToken|private_key|privateKey|access_token|accessToken|"
+        r"password|passwd|jwt_secret|jwtSecret|secret_access_key|secretAccessKey"
         r")"
     )
     _QUOTED_PATTERN = re.compile(
@@ -599,6 +602,45 @@ class SensitiveEnvFileRule(Rule):
             and not fname.endswith((".example", ".sample", ".template", ".test"))
         )
 
+    @staticmethod
+    def _classify_git_status(root_path: Path, rel_path: str) -> str:
+        """Determine whether rel_path is git-tracked, git-ignored, untracked, or unverified."""
+        try:
+            inside = subprocess.run(
+                ["git", "-C", str(root_path), "rev-parse", "--is-inside-work-tree"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if inside.returncode != 0 or inside.stdout.strip().lower() != "true":
+                return "unverified"
+
+            ignored = subprocess.run(
+                ["git", "-C", str(root_path), "check-ignore", "-q", "--", rel_path],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if ignored.returncode == 0:
+                return "ignored"
+
+            tracked = subprocess.run(
+                ["git", "-C", str(root_path), "ls-files", "--error-unmatch", "--", rel_path],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if tracked.returncode == 0:
+                return "tracked"
+            if tracked.returncode == 1:
+                return "untracked"
+            return "unverified"
+        except (OSError, subprocess.TimeoutExpired):
+            return "unverified"
+
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         if not self.applies_to_file(file):
             return []
@@ -615,11 +657,45 @@ class SensitiveEnvFileRule(Rule):
         if not has_assignments:
             return []
 
+        git_status = self._classify_git_status(context.inventory.root_path, file.rel_path)
+        if git_status == "ignored":
+            return []
+        if git_status == "tracked":
+            return [
+                self.create_finding(
+                    file_path=file.rel_path,
+                    line_number=1,
+                    evidence=f"Git-tracked environment file with active assignments: {file.rel_path}",
+                    confidence=Confidence.CONFIRMED,
+                )
+            ]
+        if git_status == "untracked":
+            return [
+                self.create_finding(
+                    file_path=file.rel_path,
+                    line_number=1,
+                    evidence=f"Untracked environment file (not excluded by .gitignore) with active assignments: {file.rel_path}",
+                    title="Untracked Environment File Not Excluded by .gitignore",
+                    description=(
+                        "An untracked environment file containing configuration assignments is present "
+                        "in the repository and is not ignored by .gitignore, risking accidental commit."
+                    ),
+                    severity=Severity.MEDIUM,
+                    confidence=Confidence.MEDIUM,
+                )
+            ]
         return [
             self.create_finding(
                 file_path=file.rel_path,
                 line_number=1,
-                evidence=f"Environment file with active assignments detected: {file.rel_path}",
+                evidence=f"Environment file with active assignments (Git tracking status unavailable/unverified): {file.rel_path}",
+                title="Sensitive Environment File Present (Git Status Unverified)",
+                description=(
+                    "An environment file containing configuration assignments was found, "
+                    "but Git tracking status could not be verified."
+                ),
+                severity=Severity.MEDIUM,
+                confidence=Confidence.LOW,
             )
         ]
 
@@ -650,6 +726,8 @@ class ProviderTokenRule(Rule):
         ("Slack Token", re.compile(r"\b(xox[bpoas]-[0-9]{10,}-[0-9a-zA-Z\-]{10,})\b")),
         ("PyPI API Token", re.compile(r"\b(pypi-AgEIcHlwaS5vcmc[A-Za-z0-9\-_]{50,})\b")),
         ("npm Access Token", re.compile(r"\b(npm_[A-Za-z0-9]{36})\b")),
+        ("OpenAI API Key", re.compile(r"\b(sk-(?:proj|svcacct)-[A-Za-z0-9\-_]{20,})\b")),
+        ("Anthropic API Key", re.compile(r"\b(sk-ant-(?:api03-)?[A-Za-z0-9\-_]{20,})\b")),
     ]
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:

@@ -19,8 +19,9 @@ _PRIVATE_KEY_BLOCK_RE = re.compile(
 
 _SENSITIVE_KEY_SUFFIXES = (
     r"(?:[A-Za-z0-9]+_)*(?:"
-    r"password|passwd|api_key|secret_key|auth_token|access_token|"
-    r"private_key|client_secret|jwt_secret|secret|token|credential"
+    r"password|passwd|api_key|apiKey|secret_key|secretKey|auth_token|authToken|"
+    r"access_token|accessToken|private_key|privateKey|client_secret|clientSecret|"
+    r"jwt_secret|jwtSecret|secret_access_key|secretAccessKey|secret|token|credential"
     r")"
 )
 _QUOTED_ASSIGN_RE = re.compile(
@@ -117,6 +118,16 @@ def redact_line(line: str) -> str:
     )
     sanitized = re.sub(
         r"\b(pypi-|npm_)[A-Za-z0-9_\-]{16,}\b",
+        r"\1[REDACTED_TOKEN]",
+        sanitized,
+    )
+    sanitized = re.sub(
+        r"\b(sk-ant-(?:api03-)?)[A-Za-z0-9\-_]{20,}\b",
+        r"\1[REDACTED_TOKEN]",
+        sanitized,
+    )
+    sanitized = re.sub(
+        r"\b(sk-(?:proj|svcacct)-)[A-Za-z0-9\-_]{20,}\b",
         r"\1[REDACTED_TOKEN]",
         sanitized,
     )
