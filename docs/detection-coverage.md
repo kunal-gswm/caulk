@@ -85,23 +85,7 @@ Caulk implements deterministic AST-based static analysis with intraprocedural ta
 
 ---
 
-## 2. Planned Checks (Future Milestones)
-
-The following capabilities are architected for upcoming releases and will be added under the same deterministic rule interface:
-
-1. **Lockfile Parsing Extensions:**
-   - Full parser for `yarn.lock` (v1 and v2 Berry) and `pnpm-lock.yaml`.
-   - Python `poetry.lock` and `Pipfile.lock` deep parsing.
-2. **Advanced Infrastructure-as-Code (IaC) Rules:**
-   - Terraform / OpenTofu security misconfiguration checks (unencrypted S3 buckets, open security groups `0.0.0.0/0`).
-   - GitHub Actions workflow analysis (unpinned actions, dangerous `pull_request_target` triggers, secret exfiltration vectors).
-3. **Targeted Semantic AST Checks:**
-   - Server-Side Request Forgery (SSRF) heuristics on unchecked URL fetching.
-   - Insecure deserialization checks (`pickle.loads`, `yaml.load` with unsafe loaders).
-
----
-
-## 7. Web Security Inspector Rules (`WEB001`–`WEB022`)
+## 2. Web Security Inspector Rules (`WEB001`–`WEB022`) — Added in v0.5.0
 
 | Rule ID | Title | Severity | Classification |
 | :--- | :--- | :---: | :--- |
@@ -128,18 +112,35 @@ The following capabilities are architected for upcoming releases and will be add
 | `WEB021` | Sensitive Paths Listed in `robots.txt` | `INFO` | `configuration_weakness` |
 | `WEB022` | Public JavaScript Source Map Exposed (`.js.map`) | `LOW` | `configuration_weakness` |
 
-**Web Inspector Limitations:** The inspector performs unauthenticated, read-only (`GET`/`HEAD`) same-origin checks within configured page/depth/rate budgets. It cannot inspect authenticated flows, server source code, or server logs from a URL alone.
+**Web Inspector Limitations:** The inspector performs unauthenticated, read-only (`GET`/`HEAD`) same-origin checks within configured page/depth/rate budgets. When an origin returns HTTP `5xx`, Caulk records `WEB014`, skips inconclusive application header/metadata checks, and marks the scan incomplete (`is_complete=False`). It cannot inspect authenticated flows, server source code, or server logs from a URL alone.
 
 ---
 
-## 8. Offline Log Analyzer Rules (`LOG001`–`LOG007`)
+## 3. Offline Log Analyzer Rules (`LOG001`–`LOG007`) — Added in v0.5.0
 
 All log findings apply to user-supplied Nginx/Apache access and error logs and are classified as `suspicious_indicator` (a suspicious request in a log does not by itself prove exploitation):
 
-- `LOG001`: Repeated suspicious requests from a single client IP (`HIGH`).
-- `LOG002`: High rates of HTTP `401`/`403`/`404`/`5xx` responses (`MEDIUM`).
-- `LOG003`: Path traversal probe patterns (`../`, `%2e%2e`, `/etc/passwd`, `win.ini`) (`MEDIUM`).
-- `LOG004`: SQL injection-like request patterns (`UNION SELECT`, `' OR 1=1`, `SLEEP(`) (`MEDIUM`).
-- `LOG005`: Unusual HTTP methods (`TRACE`, `TRACK`, `CONNECT`, `DEBUG`, `PROPFIND`) (`LOW`).
-- `LOG006`: Automated scanner User-Agents (`sqlmap`, `nikto`, `gobuster`, `nuclei`, etc.) (`LOW`).
-- `LOG007`: Repeated authentication failures across access or error logs (`HIGH`).
+| Rule ID | Title | Severity | Classification |
+| :--- | :--- | :---: | :--- |
+| `LOG001` | Repeated Suspicious Requests from Single Client IP | `HIGH` | `suspicious_indicator` |
+| `LOG002` | High Rate of HTTP `401`/`403`/`404`/`5xx` Responses | `MEDIUM` | `suspicious_indicator` |
+| `LOG003` | Path Traversal Probe Pattern (`../`, `%2e%2e`, `/etc/passwd`, `win.ini`) | `MEDIUM` | `suspicious_indicator` |
+| `LOG004` | SQL Injection-Like Request Pattern (`UNION SELECT`, `' OR 1=1`, `SLEEP(`) | `MEDIUM` | `suspicious_indicator` |
+| `LOG005` | Unusual HTTP Method (`TRACE`, `TRACK`, `CONNECT`, `DEBUG`, `PROPFIND`) | `LOW` | `suspicious_indicator` |
+| `LOG006` | Automated Scanner User-Agent (`sqlmap`, `nikto`, `gobuster`, `nuclei`, etc.) | `LOW` | `suspicious_indicator` |
+| `LOG007` | Repeated Authentication Failures (Access or Error Logs) | `HIGH` | `suspicious_indicator` |
+
+---
+
+## 4. Finding Classifications & Incomplete Scan Semantics
+
+- **Classifications:** Web and log findings include an optional `classification` field distinguishing `verified_vulnerability`, `configuration_weakness`, and `suspicious_indicator`.
+- **Fail-Closed Completeness (`is_complete`):** If unreadable files, AST parse/recursion failures, shallow Git clones, missing Git objects, SSRF/DNS failures, HTTP `5xx` inconclusive responses, or unrecognized log formats prevent complete inspection, Caulk sets `summary.is_complete = False`, lists skipped checks in `checks_not_performed`, and exits with code `3` (`EXIT_EXECUTION_ERROR`) unless a higher-priority severity threshold breach (`exit 1`) occurred.
+
+---
+
+## 5. Planned Checks (Future Milestones)
+
+1. **Lockfile Parsing Extensions:** Full parsers for `yarn.lock` (v1/v2), `pnpm-lock.yaml`, and `Pipfile.lock`.
+2. **Infrastructure-as-Code (IaC) Rules:** Terraform/OpenTofu misconfigurations and GitHub Actions workflow checks.
+3. **Additional SAST Patterns:** Python SSRF heuristics on unchecked URL fetching.

@@ -1,0 +1,134 @@
+{
+  "caulk_version": "0.5.0",
+  "errors": [],
+  "findings": [
+    {
+      "category": "SECRET",
+      "commit_author": null,
+      "commit_sha": null,
+      "commit_subject": null,
+      "commit_timestamp": null,
+      "confidence": "HIGH",
+      "description": "A 20-character AWS Access Key ID (AKIA or ASIA prefix) was detected in repository code. Exposing AWS credentials can lead to complete cloud account takeover.",
+      "detected_by": "caulk-engine",
+      "evidence": "AWS Key detected: AKIA************MPLE",
+      "file_path": "app.py",
+      "fingerprint": "39b4839393b05a30ee455d1665438965",
+      "impact": "An attacker can use this key to authenticate against AWS APIs, access S3 buckets, provision compute resources, and read sensitive cloud data.",
+      "line_number": 12,
+      "references": [
+        "https://docs.aws.amazon.com/general/latest/gr/aws-access-keys-best-practices.html",
+        "https://cwe.mitre.org/data/definitions/798.html"
+      ],
+      "remediation": "1. Deactivate and delete this access key in the AWS IAM Console immediately.\n2. Audit AWS CloudTrail logs for unauthorized API calls.\n3. Use AWS IAM Roles or Secrets Manager instead of static long-term keys.",
+      "rule_id": "SEC002",
+      "severity": "CRITICAL",
+      "status": "DETECTED",
+      "title": "AWS Access Key ID Detected"
+    },
+    {
+      "category": "CONFIGURATION",
+      "commit_author": null,
+      "commit_sha": null,
+      "commit_subject": null,
+      "commit_timestamp": null,
+      "confidence": "HIGH",
+      "description": "Application debug mode is hardcoded to enabled (True). In production, debug mode often exposes interactive execution consoles, sensitive stack traces, and environment variables.",
+      "detected_by": "caulk-engine",
+      "evidence": "Hardcoded Django debug mode: 'DEBUG = True'",
+      "file_path": "app.py",
+      "fingerprint": "f45f3c7c11070f1cd03eeffd74c3047e",
+      "impact": "An attacker can exploit debug consoles (such as Werkzeug or Django debug toolbar) to execute arbitrary code, or read sensitive internal system details from stack traces.",
+      "line_number": 15,
+      "references": [
+        "https://cwe.mitre.org/data/definitions/215.html",
+        "https://docs.djangoproject.com/en/stable/ref/settings/#debug"
+      ],
+      "remediation": "1. Set DEBUG via an environment variable that defaults to False (e.g. os.getenv('DEBUG', 'False').lower() == 'true').\n2. Ensure DEBUG is disabled (False) in all staging and production deployments.",
+      "rule_id": "CFG001",
+      "severity": "HIGH",
+      "status": "DETECTED",
+      "title": "Application Debug Mode Explicitly Enabled"
+    },
+    {
+      "category": "SAST",
+      "commit_author": null,
+      "commit_sha": null,
+      "commit_subject": null,
+      "commit_timestamp": null,
+      "confidence": "HIGH",
+      "description": "Unsanitized dynamic value formatted into SQL query string and executed by database driver.",
+      "detected_by": "caulk-engine",
+      "evidence": "db_cursor.execute(f\"SELECT * FROM users WHERE id = '{user_id}'\")",
+      "file_path": "app.py",
+      "fingerprint": "988ac168bba200935f1554bf162c1329",
+      "impact": "An attacker can manipulate SQL queries to bypass authentication, read or modify sensitive database records, or execute administrative operations.",
+      "line_number": 22,
+      "references": [
+        "https://cwe.mitre.org/data/definitions/89.html",
+        "https://owasp.org/www-community/attacks/SQL_Injection"
+      ],
+      "remediation": "Use parameterized queries or prepared statements (e.g. cursor.execute('SELECT * FROM users WHERE id = %s', (user_id,))) instead of formatting strings.",
+      "rule_id": "SAST001",
+      "severity": "HIGH",
+      "status": "DETECTED",
+      "title": "Python SQL Injection"
+    },
+    {
+      "category": "SAST",
+      "commit_author": null,
+      "commit_sha": null,
+      "commit_subject": null,
+      "commit_timestamp": null,
+      "confidence": "HIGH",
+      "description": "Unsanitized dynamic value passed to shell execution function (e.g. os.system, subprocess with shell=True).",
+      "detected_by": "caulk-engine",
+      "evidence": "subprocess.run(f'ping -c 1 {host}', shell=True)",
+      "file_path": "app.py",
+      "fingerprint": "dd9e17b0924447a49f182a8568af2ff6",
+      "impact": "An attacker can inject arbitrary shell commands leading to complete host compromise, unauthorized file access, or lateral movement.",
+      "line_number": 29,
+      "references": [
+        "https://cwe.mitre.org/data/definitions/78.html",
+        "https://owasp.org/www-community/attacks/Command_Injection"
+      ],
+      "remediation": "Avoid shell=True and pass command arguments as a list of strings directly to subprocess.run or subprocess.Popen without invoking the shell.",
+      "rule_id": "SAST002",
+      "severity": "HIGH",
+      "status": "DETECTED",
+      "title": "Command Injection via Shell Execution"
+    }
+  ],
+  "scan_timestamp": "2026-12-17T06:24:26.340789+00:00",
+  "summary": {
+    "blobs_cached": 0,
+    "blobs_scanned": 0,
+    "blobs_skipped_binary": 0,
+    "blobs_skipped_corrupt": 0,
+    "blobs_skipped_error": 0,
+    "blobs_skipped_missing": 0,
+    "blobs_skipped_oversized": 0,
+    "checks_not_performed": [
+      "External dependency vulnerability advisories were skipped (offline mode). Enable with --check-vulns."
+    ],
+    "commits_scanned": 0,
+    "duration_seconds": 0.021,
+    "ecosystems_detected": [],
+    "files_scanned": 1,
+    "files_skipped": 0,
+    "is_complete": true,
+    "refs_scanned": [],
+    "scan_mode": "working_tree",
+    "scan_scope": {},
+    "severity_counts": {
+      "CRITICAL": 1,
+      "HIGH": 3,
+      "INFO": 0,
+      "LOW": 0,
+      "MEDIUM": 0
+    },
+    "targets_scanned": 1,
+    "total_findings": 4
+  },
+  "target_path": "examples/demo/vulnerable"
+}

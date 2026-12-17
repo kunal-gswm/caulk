@@ -6,38 +6,39 @@ body:
     attributes:
       value: |
         Thanks for taking the time to report an issue!
-        **Security notice:** If this report involves an exposed secret or potential security vulnerability in Caulk itself, please report it privately via [GitHub Private Vulnerability Reporting](https://github.com/kunal-gswm/caulk/security/advisories) as detailed in [SECURITY.md](https://github.com/kunal-gswm/caulk/blob/main/SECURITY.md).
+
+        **Security & Privacy Notice:**
+        - If this report involves a potential security vulnerability in Caulk itself, please report it privately via [GitHub Private Vulnerability Reporting](https://github.com/kunal-gswm/caulk/security/advisories) as detailed in [SECURITY.md](https://github.com/kunal-gswm/caulk/blob/main/SECURITY.md).
+        - **Never** paste real credentials, API keys, access tokens, private server logs, or sensitive personal data in public issues. Use sanitized logs and synthetic examples only.
   - type: input
     id: version
     attributes:
       label: Caulk Version
-      description: What version of Caulk are you running? (Run `caulk-security --version`)
-      placeholder: "e.g. caulk-security v0.3.0"
+      description: Output of `caulk-security --version`
+      placeholder: "e.g. caulk-security v0.5.0"
     validations:
       required: true
   - type: input
     id: environment
     attributes:
-      label: Environment
-      description: OS and Python version
-      placeholder: "e.g. Ubuntu 24.04, Python 3.12.3"
+      label: Operating System & Python Version
+      description: OS and Python version (`python --version`)
+      placeholder: "e.g. Ubuntu 24.04 / Windows 11, Python 3.12.15"
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command Executed
+      description: Exact `caulk-security` command and flags executed (redact internal domains or tokens)
+      placeholder: "e.g. caulk-security scan . --format json"
     validations:
       required: true
   - type: textarea
     id: description
     attributes:
-      label: Describe the Bug
-      description: A clear and concise description of what the bug is.
-    validations:
-      required: true
-  - type: textarea
-    id: reproduction
-    attributes:
-      label: Steps to Reproduce
-      description: Clear steps or minimal synthetic code snippet to reproduce the behavior.
-      placeholder: |
-        1. Run 'caulk-security scan ...'
-        2. See error ...
+      label: Actual Behavior
+      description: What happened instead? Include sanitized logs or error output.
     validations:
       required: true
   - type: textarea
@@ -45,5 +46,16 @@ body:
     attributes:
       label: Expected Behavior
       description: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal Reproduction Steps
+      description: Clear steps or minimal synthetic snippet to reproduce the issue (no real secrets or private logs).
+      placeholder: |
+        1. Create a minimal synthetic fixture ...
+        2. Run `caulk-security ...`
+        3. Observe exit code / output ...
     validations:
       required: true

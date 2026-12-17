@@ -18,6 +18,10 @@ keywords = [
     "secret-detection",
     "vulnerability-scanner",
     "sast",
+    "git-history",
+    "web-security",
+    "log-analysis",
+    "sarif",
     "devsecops",
 ]
 classifiers = [
@@ -46,6 +50,13 @@ dev = [
 
 [project.scripts]
 caulk-security = "caulk.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/kunal-gswm/caulk"
+Repository = "https://github.com/kunal-gswm/caulk"
+Documentation = "https://github.com/kunal-gswm/caulk/tree/main/docs"
+Issues = "https://github.com/kunal-gswm/caulk/issues"
+Changelog = "https://github.com/kunal-gswm/caulk/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/caulk"]

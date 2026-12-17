@@ -1,173 +1,142 @@
 # Caulk
 
-> **Deterministic, open-source security checker for modern application repositories.**
+**Deterministic, local-first security checker for source code, Git history, web endpoints, and server logs.**
+
+**Current release:** `v0.5.0` · [Repository](https://github.com/kunal-gswm/caulk) · [Releases](https://github.com/kunal-gswm/caulk/releases) · [PyPI](https://pypi.org/project/caulk-security/) · [Changelog](CHANGELOG.md)
 
 [![CI](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml/badge.svg)](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/caulk-security.svg)](https://pypi.org/project/caulk-security/)
-[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Caulk%20Security%20Scanner-blue.svg?logo=github)](https://github.com/marketplace/actions/caulk-security-scanner)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-
-Caulk helps developers identify common security vulnerabilities and dangerous configurations in their codebases **before** shipping their applications to production.
-
----
-
-## 1. What Caulk Is — and Is Not
-
-Caulk is designed for developers who build applications using modern frameworks and AI coding assistants, but may lack formal application-security training.
-
-Every finding in Caulk answers four essential questions:
-1. **What is wrong?**
-2. **Where is the problem?** (path and line number)
-3. **Why does it matter?** (realistic risk explanation)
-4. **What should the developer do to fix it?** (clear, step-by-step remediation)
-
-### What Caulk Is
-- **Deterministic:** Detections originate from explicit rules, signatures, cryptographic headers, syntax structures, or verified advisory databases.
-- **Local-First & Offline by Default:** Scans run entirely on your local machine. No code is transmitted to third-party cloud servers.
-- **Self-Contained:** Zero dependencies on external security daemons or heavy container runtimes for core scans.
-- **Safe by Design:** Caulk **never** runs untrusted repository scripts, executes `npm install`, or triggers build steps.
-
-### What Caulk Is NOT
-- **NOT an AI application:** Caulk uses **no** LLMs, generative AI, probabilistic machine learning, or AI agents.
-- **NOT a SaaS or subscription:** Requires no account, no login, and collects **zero telemetry**.
-- **NOT an exploitation tool:** Caulk never attempts to exploit a target or alter source code automatically.
-- **NOT a security guarantee:** A clean scan does not prove an application is secure. Caulk inspects known static patterns and configurations, but cannot verify dynamic runtime behavior, business-logic flaws, or third-party service vulnerabilities.
-- **NOT a dynamic analyzer:** Caulk analyzes static code structures and manifests offline without importing, executing, or instrumenting repository code. It does not perform interprocedural cross-file pointer analysis or evaluate runtime-constructed expressions.
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Caulk%20Security%20Scanner-blue.svg?logo=github)](https://github.com/marketplace/actions/caulk-security-scanner)
 
 ---
 
-## 2. Supported Checks & Rules
+## 1. Overview
 
-Caulk ships with 19 built-in deterministic rules across four categories (9 Secrets, 4 Configuration, 2 Dependencies, and 4 SAST), plus an optional outbound advisory check:
+Caulk is an open-source, local-first Python security scanner built for developers and CI pipelines. It avoids AI, telemetry, and untrusted repository execution, relying instead on explicit static rules, syntax-tree taint tracking, passive HTTP/TLS inspection, and offline log parsing.
 
-| Category | Rules | Description |
-| :--- | :--- | :--- |
-| **Secrets** | `SEC001` - `SEC009` | Detects private cryptographic keys (RSA/EC/OpenSSH), AWS access keys, GitHub tokens, Google API keys, Slack webhooks, database connection strings with embedded passwords, credential variable assignments, accidentally committed `.env` files, and high-signal provider tokens (Stripe, Slack, PyPI, npm). |
-| **Configuration** | `CFG001` - `CFG004` | Detects hardcoded `DEBUG = True` in application deployment configs, overly permissive wildcard CORS with credentials, Dockerfiles running as root (`UID 0`), and private keys/secrets copied into Docker images. |
-| **Dependencies** | `DEP001` - `DEP002` | Inventories dependencies across `package.json`, `package-lock.json` (v1/v2/v3), `requirements.txt`, `pyproject.toml`, `uv.lock`, and `poetry.lock`. Flags wildcard/unpinned dependencies (`DEP001`) and missing lockfiles (`DEP002`). *(Note: When optional OSV advisory checks are enabled with `--check-vulns`, package vulnerabilities are reported under finding ID `DEP003`).* |
-| **SAST** | `SAST001` - `SAST004` | Deterministic Python AST analysis with intraprocedural taint tracking. Detects SQL injection (`SAST001`), command injection via shell execution (`SAST002`), code injection via `eval`/`exec` (`SAST003`), and unsafe deserialization (`SAST004`) while actively avoiding false positives on parameterized queries and safe argument lists. |
+Caulk combines six focused inspection capabilities in a single CLI (`caulk-security`):
 
-For complete rule documentation, see [docs/detection-coverage.md](docs/detection-coverage.md).
+- **Source-code security analysis (SAST):** Intraprocedural Python AST taint tracking for SQL injection, shell command injection, `eval`/`exec`, and unsafe deserialization.
+- **Secret detection:** Pattern and header-based detection for private keys, cloud/provider tokens, connection strings, credential assignments, and `.env` files with automatic redaction.
+- **Dependency vulnerability checks:** Offline manifest/lockfile inventory (`package.json`, `package-lock.json`, `requirements.txt`, `pyproject.toml`, `uv.lock`, `poetry.lock`) plus opt-in `--check-vulns` OSV.dev advisory lookups.
+- **Git history scanning:** Commit-by-commit secret inspection across local branches and tags, including deleted and replaced credentials.
+- **Passive web security inspection:** Bounded, SSRF-protected URL assessment covering TLS, redirects, security headers, cookies, CORS, mixed content, and exposed metadata.
+- **Offline server log analysis:** Streaming analysis of user-supplied Nginx and Apache access/error logs for suspicious request and authentication-failure indicators.
+
+### What Caulk Does Not Do
+
+- **Not a replacement** for active dynamic proxies or enterprise platforms such as Burp Suite, OWASP ZAP, or full-program SAST suites.
+- **No AI or telemetry:** Uses no LLMs, cloud accounts, or analytics.
+- **No target code execution:** Never runs `pip install`, `npm install`, `setup.py`, or scanned application code.
+- **No exploitation or destructive probing:** Web inspection uses read-only `GET`/`HEAD` requests only and never brute-forces credentials or submits forms.
+- **No security guarantee:** A clean scan means no active deterministic rule matched; it does not prove an application is free of vulnerabilities.
 
 ---
 
-## 3. Installation & Distribution
+## 2. Feature Overview
 
-Caulk requires **Python 3.11** or newer (tested and supported on Python 3.11, 3.12, and 3.13).
+| Subsystem | Command | Rules / IDs | Key Capabilities |
+| :--- | :--- | :--- | :--- |
+| **Source Scanner** | `caulk-security scan <PATH>` | `SEC001`–`SEC009`, `CFG001`–`CFG004`, `DEP001`–`DEP002`, `DEP003`*, `SAST001`–`SAST004` | Secrets, Django/Flask/CORS/Docker misconfigs, dependency pinning & lockfiles, optional OSV CVEs (`--check-vulns`), Python AST taint analysis |
+| **Git History Scanner** | `caulk-security history scan <PATH>` | `SEC001`–`SEC008` | Commit attribution, deleted/replaced secret recovery, blob caching, shallow-clone fail-closed guard |
+| **Web Security Inspector** | `caulk-security web scan <URL>` | `WEB001`–`WEB022` | HTTPS/TLS cert & protocol checks, redirect chains, 7 security headers, cookies, mixed content, CORS, exposed files, `security.txt`, `robots.txt`, `.js.map` |
+| **Offline Log Analyzer** | `caulk-security logs analyze <FILE>` | `LOG001`–`LOG007` | Nginx & Apache access/error log parsing, traversal/SQLi probe indicators, unusual methods, scanner UAs, 4xx/5xx & auth-failure spikes |
+| **Reporting & CI** | `--format text\|json\|sarif` | — | Rich terminal cards, deterministic JSON, SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.5.0`), pre-commit hook |
 
-> [!NOTE]
-> **Package Naming:** The official PyPI distribution package name and installed console command is **`caulk-security`** (to prevent collision with the unrelated historical PyPI package and command named `caulk`). The Python import package remains `caulk` (`import caulk`).
+*\* `DEP003` is emitted only when `--check-vulns` (or `enable_advisories = true`) is explicitly enabled.*
 
-### Standard Installation
+---
+
+## 3. Installation
+
+Caulk requires **Python 3.11 or newer** (tested on Python `3.11`, `3.12`, and `3.13`).
 
 ```bash
 pip install caulk-security
 ```
 
-Or using [`uv`](https://github.com/astral-sh/uv):
+> [!NOTE]
+> The PyPI package and installed CLI command are named **`caulk-security`** (to avoid collision with an unrelated package named `caulk`). The Python import namespace is `caulk`.
+
+Runtime dependencies are minimal: `typer` and `rich`.
+
+---
+
+## 4. Quick Start
+
+All examples below correspond directly to the `caulk-security` CLI:
+
 ```bash
-uv pip install caulk-security
+# Check installed version
+caulk-security --version
+
+# Scan the current repository working tree
+caulk-security scan .
+
+# Emit machine-readable JSON or SARIF 2.1.0
+caulk-security scan . --format json
+caulk-security scan . --format sarif --output results.sarif
+
+# Scan Git commit history for historical secrets
+caulk-security history scan .
+
+# Inspect a live HTTP/HTTPS endpoint passively
+caulk-security web scan https://example.com
+
+# Analyze a local Nginx or Apache log file offline
+caulk-security logs analyze nginx-access.log
+
+# List all 19 built-in working-tree rules
+caulk-security rules list
 ```
 
-### Development Installation (Editable)
+Try the included safe and vulnerable fixtures in [examples/demo/](examples/demo/README.md):
 
 ```bash
-git clone https://github.com/kunal-gswm/caulk.git
-cd caulk
-pip install -e ".[dev]"
-```
-
-Using [`uv`](https://github.com/astral-sh/uv):
-```bash
-uv venv .venv --python 3.12
-.venv/Scripts/activate  # Or 'source .venv/bin/activate' on Linux/macOS
-uv pip install -e ".[dev]"
+caulk-security scan examples/demo/vulnerable
+caulk-security scan examples/demo/safe
 ```
 
 ---
 
-## 4. Usage Examples
+## 5. Configuration
 
-Caulk provides two complementary scanning modes:
-
-1. **Working-Tree Scanning (`caulk-security scan`):** Inspects the files, static configurations (Dockerfiles, CORS, debug flags), dependency manifests, and Python AST taint propagation in your current active checkout. Fast, local, and recommended for pre-commit checks and regular pull request validation.
-2. **Git History Scanning (`caulk-security history scan`):** Traverses the repository's historical Git commit graph and blob objects across reachable refs (branches, tags, HEAD). Detects credentials committed in the past even if deleted or replaced in subsequent commits. Requires a full clone (`fetch-depth: 0`).
-
-### Try the Reproducible Demo
-
-Clone the repository and scan our isolated, synthetic demonstration fixtures:
+Generate a starter `.caulk.toml` in your repository root:
 
 ```bash
-# Scan intentionally vulnerable patterns (triggers SEC002, CFG001, SAST001, SAST002):
-caulk-security scan examples/demo/vulnerable
-
-# Scan remediated patterns (triggers 0 findings, exit code 0):
-caulk-security scan examples/demo/safe
+caulk-security init
 ```
 
-See [examples/demo/README.md](examples/demo/README.md) for full walkthrough and options.
+Supported `.caulk.toml` options (see [examples/demo/.caulk.toml](examples/demo/.caulk.toml)):
 
-### Scan the Current Directory
+```toml
+[scanner]
+fail_threshold = "HIGH"        # CRITICAL | HIGH | MEDIUM | LOW | INFO
+max_file_size_bytes = 2097152  # 2 MB per-file read limit
+max_directory_depth = 30
+exclude = ["tests/*", "docs/*"]
 
-```bash
-caulk-security scan .
+[network]
+enable_advisories = false      # Keep offline by default; set true for --check-vulns
+
+[rules]
+disabled = []                  # Rule IDs to skip (e.g. ["CFG002"])
 ```
 
-### Scan a Specific Repository or Folder
+### CLI Options, Suppressions & Web Limits
 
-```bash
-caulk-security scan ./my-project
-```
+- **Category & rule filtering (`scan`):** `--category SECRET|CONFIGURATION|DEPENDENCY|SAST` and `--disable RULE_ID`.
+- **Severity threshold (`scan`, `history scan`, `web scan`, `logs analyze`):** `--severity-threshold` / `-s` (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`).
+- **Output formats:** `--format text|json|sarif` and `--output <FILE>`.
+- **History scope (`history scan`):** `--max-depth`, `--since`, `--ref`, `--max-blob-size`, `--exclude`, `--no-progress`.
+- **Web crawl & safety limits (`web scan`):** `--max-pages` (`1..200`, default `25`), `--max-depth` (`0..10`, default `2`), `--timeout` (`0.5..60.0`s, default `10.0`), `--rate-limit` (`0.0..100.0` req/s, default `5.0`).
+- **Inline rule suppression (working-tree scans):** Place `# caulk: ignore <RULE_ID>` (or `// caulk: ignore <RULE_ID>`) on the target line or the line immediately above it. For Python files, directives are parsed using Python's `tokenize` module so string literals cannot spoof suppressions.
 
-### Scan Git History for Committed Credentials (v0.3.0)
+### Pre-commit Integration
 
-Caulk traverses reachable Git history across local branches, tags, and HEAD to catch credentials committed in the past—even if they were deleted or replaced in subsequent commits:
-
-```bash
-# Scan Git history of the current repository:
-caulk-security history scan .
-
-# Scan Git history of a specified repository path:
-caulk-security history scan ./my-project
-
-# Limit commit depth or scan since a specific date:
-caulk-security history scan . --max-depth 100
-caulk-security history scan . --since "2024-01-01"
-
-# Scan a specific branch or ref instead of all local refs:
-caulk-security history scan . --ref main
-
-# Export machine-readable JSON history report:
-caulk-security history scan . --format json --output history-report.json
-
-# Adjust blob size limit (default 2MB) or exclude specific paths:
-caulk-security history scan . --max-blob-size 500KB --exclude "tests/*"
-```
-
-> [!IMPORTANT]
-> **Shallow Clone Protection:** Git history scanning requires a complete Git clone. If executed inside a shallow clone (e.g. created by `git clone --depth 1` or standard CI checkouts), Caulk detects the truncation using `git rev-parse --is-shallow-repository` and marks the scan incomplete (`is_complete = false`), failing closed with exit code 3 (`EXIT_EXECUTION_ERROR`) unless actionable findings are discovered (exit code 1). Older historical commits are never silently omitted from security evaluations. In CI, configure `actions/checkout` with `fetch-depth: 0`.
->
-> **Unreachable Git Objects:** History scanning inspects all commits reachable from local refs (branches, tags, HEAD). Unreachable loose objects, unreferenced reflog entries, and remote branches that have not been fetched into local refs are not inspected.
-
-### Machine-Readable JSON & SARIF Output
-
-```bash
-caulk-security scan . --format json
-caulk-security scan . --format sarif --output caulk.sarif
-```
-
-### Inline Rule Suppression
-
-To suppress a specific finding on a line (working-tree scans only):
-
-```python
-DEBUG = True  # caulk: ignore CFG001 - intentional local dev toggle
-```
-
-### Pre-commit Hook
-
-Add Caulk to `.pre-commit-config.yaml`:
+Add Caulk to `.pre-commit-config.yaml` (hook defined in [.pre-commit-hooks.yaml](.pre-commit-hooks.yaml)):
 
 ```yaml
 repos:
@@ -177,263 +146,54 @@ repos:
       - id: caulk-scan
 ```
 
-### Save Report to File
+---
 
-```bash
-caulk-security scan . --output caulk-report.json
-```
+## 6. Web Scanning Safety
 
-### Set Severity Failure Threshold for CI
+`caulk-security web scan <URL>` is designed strictly as a passive security assessment tool, not an internal-network proxy:
 
-```bash
-# Fail only on CRITICAL findings:
-caulk-security scan . --severity-threshold CRITICAL
-
-# Fail on HIGH or CRITICAL (default):
-caulk-security scan . --severity-threshold HIGH
-```
-
-### Filter Scan by Rule Category or Disable Specific Rules
-
-```bash
-# Run only SAST analysis rules:
-caulk-security scan . --category SAST
-
-# Run secrets and SAST rules:
-caulk-security scan . --category SECRET --category SAST
-
-# Disable specific rules for a scan:
-caulk-security scan . --disable SAST001
-```
-
-### Python AST Security Analysis (SAST001 & SAST002)
-
-Caulk performs deterministic, local-first static analysis using Python standard library `ast` with intraprocedural taint tracking:
-
-#### Rule Overview
-
-- **`SAST001` (Python SQL Injection — Severity: HIGH):** Flags dynamic values formatted into SQL queries (via f-strings, concatenation `+`, `%` formatting, or `.format()`) and passed to database execution sinks:
-  - **Sinks:** DB-API `.execute()`, `.executemany()`, SQLite `.executescript()`, Django `.raw()`.
-  - **False-Positive Controls:** Parameterized queries (`cursor.execute("SELECT ... WHERE id = %s", (param,))`), static queries, and non-DB `.execute()` calls (e.g. `task_runner.execute(...)`) are **not** flagged.
-
-- **`SAST002` (Command Injection via Shell Execution — Severity: HIGH):** Flags dynamic untrusted values passed to shell command execution sinks:
-  - **Always-Shell Sinks:** `os.system()`, `os.popen()`, `subprocess.getoutput()`, `subprocess.getstatusoutput()`.
-  - **Subprocess Sinks (requiring `shell=True`):** `subprocess.run()`, `subprocess.Popen()`, `subprocess.call()`, `subprocess.check_call()`, `subprocess.check_output()`.
-  - **Import Aliasing:** Resolves module and function aliases (e.g. `import subprocess as sp`, `from subprocess import run as execute`, `from os import system as sys_exec`).
-  - **False-Positive Controls:** Safe argument lists without `shell=True` (e.g. `subprocess.run(["ping", "-c", "1", host])`) and static commands are **not** flagged.
-
-#### Supported Taint Sources
-
-- **Flask:** `request.args`, `request.form`, `request.values`, `request.cookies`, `request.json`, `request.data`, `request.get_json()`, with indexing or `.get()`.
-- **Django:** `request.GET`, `request.POST`, `request.COOKIES`, `request.headers`, with indexing or `.get()`.
-- **Standard Input & CLI Arguments:** `input()`, `builtins.input()`, `sys.argv[...]`, `argv[...]`.
-
-#### Safe vs Unsafe Patterns
-
-```python
-# ❌ VULNERABLE: Dynamic SQL string formatting (SAST001)
-user_id = request.args.get("id")
-cursor.execute(f"SELECT * FROM users WHERE id = {user_id}")
-
-# ✅ SAFE: Parameterized SQL query (Caulk does not flag)
-user_id = request.args.get("id")
-cursor.execute("SELECT * FROM users WHERE id = %s", (user_id,))
-
-# ❌ VULNERABLE: Command injection via shell=True (SAST002)
-target = request.args.get("target")
-subprocess.run(f"ping -c 1 {target}", shell=True)
-
-# ✅ SAFE: Command argument list without shell invocation (Caulk does not flag)
-target = request.args.get("target")
-subprocess.run(["ping", "-c", "1", target])
-```
-
-> [!NOTE]
-> **Static Analysis Scope & Boundaries:** Caulk's SAST is strictly bounded, intraprocedural static analysis. It tracks taint propagation across execution-order statements, assignments, branches, string methods (`.strip()`, `.lower()`, `.replace()`), and intermediate variables within each function and module scope. Caulk never executes or imports repository code. It does not perform interprocedural cross-file pointer analysis or dynamic symbolic execution.
-
-### Optional External Dependency Vulnerability Check
-
-```bash
-caulk-security scan . --check-vulns
-```
-*(Queries OSV.dev batch API for exact resolved lockfile package versions. Only package names and versions are transmitted; source code and secrets are never sent.)*
-
-### List All Active Rules
-
-```bash
-caulk-security rules list
-caulk-security rules list --category SECRET
-caulk-security rules list --format json
-```
-
-### Initialize Project Configuration
-
-```bash
-caulk-security init
-```
-Generates a starter `.caulk.toml` configuration file with safe default exclusions.
+- **Target authorization & SSRF blocking:** Rejects non-`http`/`https` schemes, embedded URL credentials (`user:pass@`), `localhost`, private IPv4/IPv6 ranges, CGNAT (`100.64.0.0/10`), IPv4-mapped IPv6 addresses (`::ffff:127.0.0.1`), and cloud metadata endpoints (`169.254.169.254`, `169.254.170.2`, `100.100.100.200`, `fd00:ec2::254`, `metadata.google.internal`).
+- **DNS rebinding protection:** Resolves hostnames once per hop, validates every returned IP address, and pins TCP/TLS connections directly to the validated IP while preserving `Host` and TLS SNI.
+- **Redirect validation:** Automatic redirect following is disabled; every redirect hop (`Location`) is re-validated against SSRF rules before connecting.
+- **Read-only & bounded:** Permits `GET` and `HEAD` only, enforces same-origin crawl boundaries, request budgets (`--max-pages`), timeouts (`--timeout`), 2 MB response caps, and rate limiting (`--rate-limit`).
+- **Secret & cookie redaction:** Cookie values (`Set-Cookie`) and sensitive URL query parameters (`?token=...`, `?api_key=...`) are masked (`[REDACTED]`).
+- **Scope boundary:** URL-based scanning **cannot** retrieve private server logs. Server access/error logs must be supplied locally to `caulk-security logs analyze <FILE>`.
 
 ---
 
-## 5. Sample Output
+## 7. Reporting, Classifications & Exit Codes
 
-```
-╭─────────────────────────────────── CAULK v0.5.0 ───────────────────────────────────╮
-│ Scanning target: E:/my-project                                                     │
-╰────────────────────────────────────────────────────────────────────────────────────╯
-Files inspected: 42  Files skipped: 8  Ecosystems: python, docker  Duration: 0.12s
+- **Formats:** Terminal (`Rich` panels), deterministic JSON ([sample-report.json](examples/demo/sample-report.json)), and SARIF 2.1.0 ([sample-report.sarif](examples/demo/sample-report.sarif)).
+- **Severity levels:** `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`.
+- **Finding classifications:** Web and log findings distinguish `verified_vulnerability`, `configuration_weakness`, and `suspicious_indicator` (log entries alone never claim compromise occurred).
+- **Fail-closed incomplete scans:** When unreadable files, AST/recursion errors, shallow Git clones, SSRF/DNS failures, HTTP `5xx` responses, or unrecognized logs prevent full inspection, `summary.is_complete` is `false`, skipped checks are listed in `checks_not_performed`, and SARIF sets `executionSuccessful: false`.
 
-Findings (2):
-
-╭─ CRITICAL  [SECRET] AWS Access Key ID Detected (SEC002) ───────────────────────────╮
-│ Where: src/config.py:14                                                            │
-│ Confidence: HIGH                                                                   │
-│                                                                                    │
-│ What was found:                                                                    │
-│ A 20-character AWS Access Key ID (AKIA or ASIA prefix) was detected.              │
-│                                                                                    │
-│ Evidence:                                                                          │
-│   AWS Key detected: AKIA************MPLE                                           │
-│                                                                                    │
-│ Why it matters:                                                                    │
-│ An attacker can use this key to authenticate against AWS APIs, access S3 buckets,  │
-│ and provision cloud compute resources at your expense.                             │
-│                                                                                    │
-│ What to do:                                                                        │
-│ 1. Deactivate and delete this access key in the AWS IAM Console immediately.       │
-│ 2. Audit AWS CloudTrail logs for unauthorized API calls.                           │
-│ 3. Use AWS IAM Roles or Secrets Manager instead of static long-term keys.          │
-╰────────────────────────────────────────────────────────────────────────────────────╯
-
-╭─ HIGH  [CONFIGURATION] Application Debug Mode Explicitly Enabled (CFG001) ─────────╮
-│ Where: settings.py:28                                                              │
-│ Confidence: HIGH                                                                   │
-│                                                                                    │
-│ What was found:                                                                    │
-│ Application debug mode is hardcoded to enabled (True).                             │
-│                                                                                    │
-│ Evidence:                                                                          │
-│   Hardcoded Django debug mode: 'DEBUG = True'                                      │
-│                                                                                    │
-│ Why it matters:                                                                    │
-│ In production, debug mode exposes interactive execution consoles, sensitive stack  │
-│ traces, and environment variables to any remote user.                              │
-│                                                                                    │
-│ What to do:                                                                        │
-│ 1. Set DEBUG via an environment variable defaulting to False.                      │
-│ 2. Ensure DEBUG is False in all staging and production deployments.               │
-╰────────────────────────────────────────────────────────────────────────────────────╯
-
-Finding Severity Summary
-+--------------------------+
-| Severity Level   | Count |
-|------------------+-------|
-| CRITICAL         |     1 |
-| HIGH             |     1 |
-| MEDIUM           |     0 |
-| LOW              |     0 |
-| INFO             |     0 |
-+--------------------------+
-```
+| Exit Code | Meaning |
+| :---: | :--- |
+| `0` | Complete scan; no findings meet or exceed `--severity-threshold`. |
+| `1` | Findings meet or exceed `--severity-threshold`. |
+| `2` | Invalid CLI usage, bad URL/target, or invalid `.caulk.toml`. |
+| `3` | Incomplete scan or execution error (e.g., shallow clone, 5xx inconclusive checks, DNS/read failure). |
 
 ---
 
-## 6. Configuration & Exclusions
+## 8. GitHub Action
 
-Initialize a starter `.caulk.toml` by running `caulk-security init`:
-
-```toml
-[scanner]
-# Minimum severity level to cause non-zero exit code (CRITICAL, HIGH, MEDIUM, LOW, INFO)
-fail_threshold = "HIGH"
-
-# Maximum file size in bytes to scan (default: 2MB)
-max_file_size_bytes = 2097152
-
-# Maximum directory depth to traverse (default: 30)
-max_directory_depth = 30
-
-# Exclude patterns (relative to repository root)
-exclude = [
-    "tests/fixtures/*",
-    "docs/*",
-]
-
-[network]
-# Outbound dependency vulnerability lookups via OSV.dev (default: false)
-enable_advisories = false
-
-[rules]
-# Disable specific rules if needed
-disabled = []
-```
-
-Default exclusions automatically protect against scanning `.git`, `node_modules`, virtualenvs (`.venv`, `venv`), build directories (`dist`, `build`), caches (`__pycache__`, `.pytest_cache`), and binary files.
-
----
-
-## 7. Exit Codes
-
-Caulk uses deterministic, distinct exit codes suitable for CI/CD automation:
-
-| Exit Code | Meaning | Description |
-| :---: | :--- | :--- |
-| `0` | **Success / Clean** | Scan completed successfully; no findings breached the configured failure threshold. |
-| `1` | **Vulnerabilities Detected** | Scan completed successfully, but one or more findings equaled or exceeded `fail_threshold` (default `HIGH`). |
-| `2` | **Usage / Config Error** | Invalid command-line arguments, non-existent target path, or malformed `.caulk.toml`. |
-| `3` | **Execution Error / Incomplete Scan** | Unhandled internal exception, unreadable directory, or incomplete scan coverage (e.g. shallow clone during Git history scan, AST recursion or parsing limits exceeded). Fail-closed: prevents false-clean reporting when inspection could not complete. |
-
-### Understanding Exit Code 3 (Fail-Closed Policy)
-
-Security scanners must never silently report a clean status when inspection is incomplete. Caulk enforces a strict fail-closed policy: if a scan encounters an unrecoverable coverage gap without findings that breach the failure threshold, it terminates with **exit code 3** (`EXIT_EXECUTION_ERROR`) rather than exit code 0.
-
-#### Common Causes & How to Respond:
-
-1. **Shallow Clone Detected (`Partial history (shallow clone)`):**
-   - *Cause:* `caulk-security history scan` was executed in a shallow Git repository (e.g. created by `git clone --depth 1` or standard CI checkouts).
-   - *Response:* Fetch complete history before scanning. In GitHub Actions, configure `actions/checkout` with `fetch-depth: 0`. Locally, run `git fetch --unshallow`.
-
-2. **Python AST Parsing or Recursion Limit Exceeded:**
-   - *Cause:* A Python source file has syntax errors under the current runtime or deeply nested structures exceeding recursion limits.
-   - *Response:* Review the reported file paths and diagnostic messages under the `Scan Incomplete` banner. Fix syntax errors or exclude generated/vendor code via `.caulk.toml`.
-
-3. **Skipped Oversized Git Blobs or Corrupt Objects:**
-   - *Cause:* Git history contains corrupt objects or blobs exceeding `--max-blob-size` (default: 2MB).
-   - *Response:* Inspect the diagnostic output. Increase `--max-blob-size` if large text assets must be scanned, or exclude non-code paths via `--exclude`.
-
----
-
-## 8. GitHub Action Integration
-
-Caulk provides an official composite GitHub Action (`action.yml`) to scan repositories deterministically on pushes and pull requests across both **Ubuntu** (`ubuntu-latest`) and **Windows** (`windows-latest`) runners.
-
-### Features
-- **Deterministic & Local-First:** Runs without cloud accounts, telemetry, or external AI APIs.
-- **Evidence Redaction:** Discovered credentials are never printed in GitHub Step Summaries or logs.
-- **Job Summaries:** Renders a clean Markdown report with file inventory stats and severity tables directly into `GITHUB_STEP_SUMMARY`.
-- **Zero Repo Execution:** Never installs repository dependencies or executes scanned repository scripts.
-- **Supply-Chain Guarded:** Pinned composite actions and explicit read-only permissions.
-
-### Example Consumer Workflow
-
-Create `.github/workflows/security.yml` in your repository:
+Use Caulk in GitHub Actions with minimal `contents: read` permissions (see [examples/workflows/caulk-security.yml](examples/workflows/caulk-security.yml)):
 
 ```yaml
-name: Security Scan
+name: Caulk Security Scan
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
-# Security best practice: Explicitly declare minimal read-only permissions
 permissions:
   contents: read
 
 jobs:
   caulk-scan:
-    name: Caulk Security Scan
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -442,7 +202,6 @@ jobs:
           persist-credentials: false
 
       - name: Run Caulk Security Checker
-        # Note: Pin to an official release tag (e.g. @v0.5.0) or an immutable commit SHA
         uses: kunal-gswm/caulk@v0.5.0
         with:
           path: .
@@ -452,121 +211,65 @@ jobs:
           python-version: "3.12"
 ```
 
-#### Full Git History Scanning Workflow (Requires `fetch-depth: 0`)
+When setting `scan-history: true`, configure `actions/checkout` with `fetch-depth: 0` so Git history is complete; shallow checkouts fail closed with exit code `3`.
 
-To scan all commits across the repository's history rather than just the working tree, configure `actions/checkout` with `fetch-depth: 0` and set `scan-history: true`:
+| Input | Default | Allowed Values | Output | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `path` | `.` | Relative directory | `scan-result` | `passed`, `failed`, or `error` |
+| `severity-threshold` | `HIGH` | `CRITICAL`..`INFO` | `findings-count` | Total findings detected |
+| `check-vulns` | `false` | `true`, `false` | `report-path` | Path to generated JSON report |
+| `scan-history` | `false` | `true`, `false` | | |
+| `python-version` | `3.12` | `3.11`, `3.12`, `3.13` | | |
 
-```yaml
-name: Caulk Full History Scan
+---
 
-on:
-  push:
-    branches: [main]
-  pull_request:
+## 9. Architecture
 
-permissions:
-  contents: read
+- `src/caulk/scanner.py` & `src/caulk/discovery.py`: Safe working-tree traversal and rule orchestration.
+- `src/caulk/rules/`: Built-in deterministic rules (`secrets.py`, `configuration.py`, `dependencies.py`, `advisories.py`, `python_sast.py`).
+- `src/caulk/history/`: Subprocess-safe Git history traversal (`git.py`, `scanner.py`).
+- `src/caulk/web/`: SSRF-safe HTTP/TLS inspector (`safety.py`, `http_tls.py`, `browser_checks.py`, `crawler.py`, `scanner.py`).
+- `src/caulk/logs/`: Streaming Nginx/Apache log parser and indicator analyzer (`parser.py`, `analyzer.py`).
+- `src/caulk/reporting/` & `src/caulk/redaction.py`: Terminal, JSON, SARIF 2.1.0, GitHub Step Summary, and credential masking.
 
-jobs:
-  caulk-history-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Full Git History
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0 # Required: Caulk rejects shallow clones to prevent false-clean scans
-          persist-credentials: false
+See [docs/architecture.md](docs/architecture.md) and [docs/threat-model.md](docs/threat-model.md) for full design details.
 
-      - name: Run Caulk Git History Scan
-        uses: kunal-gswm/caulk@v0.5.0
-        with:
-          scan-history: true
-          severity-threshold: HIGH
-```
+---
 
-### Action Inputs
+## 10. Testing & Verification
 
-| Input | Description | Required | Default | Allowed Values |
-| :--- | :--- | :---: | :---: | :--- |
-| `path` | Path to repository or subfolder to scan | No | `.` | Directory path relative to `GITHUB_WORKSPACE` |
-| `severity-threshold` | Minimum severity level to fail the job | No | `HIGH` | `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO` |
-| `check-vulns` | Enable outbound queries to OSV for package CVEs | No | `false` | `true`, `false` |
-| `scan-history` | Scan Git repository history for exposed secrets (requires full clone with `fetch-depth: 0`) | No | `false` | `true`, `false` |
-| `python-version` | Python runtime version for scanner environment | No | `3.12` | `3.11`, `3.12`, `3.13` |
-
-### Action Outputs
-
-| Output | Description | Example |
-| :--- | :--- | :--- |
-| `scan-result` | High-level outcome of the scan | `passed`, `failed`, or `error` |
-| `findings-count` | Total count of security findings discovered | `0`, `3` |
-| `report-path` | Absolute path to the generated JSON report | `/tmp/caulk-report-abc12345.json` |
-
-### Consuming Action Outputs
-
-```yaml
-      - name: Run Caulk
-        id: caulk
-        uses: kunal-gswm/caulk@v0.5.0
-        continue-on-error: true
-
-      - name: Upload Report Artifact
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: caulk-security-report
-          path: ${{ steps.caulk.outputs.report-path }}
-```
-
-### Web Security Inspector & Offline Log Analysis (v0.5.0)
-
-Caulk also includes a bounded, SSRF-protected URL security inspector and an offline Nginx/Apache log analyzer:
+The repository test suite currently includes **293 tests** (`87%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
 
 ```bash
-# Inspect a live HTTP/HTTPS endpoint for TLS, header, cookie, CORS, and exposure issues
-caulk-security web scan https://example.com --max-pages 25 --max-depth 2 --timeout 10 --rate-limit 5 --format text
-
-# Emit SARIF 2.1.0 or JSON from a web inspection
-caulk-security web scan https://example.com --format sarif --output web-results.sarif
-
-# Analyze user-provided Nginx or Apache access/error logs offline for suspicious indicators
-caulk-security logs analyze /path/to/access.log --format json
+uv run pytest --cov=caulk --cov-report=term-missing
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src
 ```
 
-> [!NOTE]
-> `web scan` enforces SSRF protection (blocking private, loopback, and cloud metadata IPs), DNS rebinding pin-on-resolve, redirect destination validation, read-only `GET`/`HEAD` requests, and automatic cookie/token redaction. `logs analyze` runs strictly offline on user-provided log files and classifies matches as `suspicious_indicator`.
+---
+
+## 11. Known Limitations
+
+- **Python AST SAST:** Intraprocedural only; dynamic dispatch, cross-module call graphs, and `getattr`/`setattr` reflection are out of scope.
+- **Dependency advisories:** Disabled by default (`--check-vulns` required for `DEP003`); availability depends on `api.osv.dev`.
+- **Legacy TLS probing (`WEB005`):** Probing `TLSv1` / `TLSv1.1` depends on whether the host's OpenSSL build permits legacy client handshakes.
+- **Web crawling:** Unauthenticated, read-only, same-origin, and bounded by `--max-pages` / `--max-depth`.
+- **Log analysis:** Pattern-based suspicious indicators only; log lines alone cannot confirm whether an attack succeeded.
+- **False positives & negatives:** Deterministic rules favor low noise over exhaustive heuristics and can miss obfuscated patterns. See [docs/detection-coverage.md](docs/detection-coverage.md).
 
 ---
 
-## 9. Security & Privacy Design
+## 12. Roadmap
 
-- **Zero Telemetry:** Caulk collects no usage analytics, repository names, or user data.
-- **Credential Redaction:** Secrets are automatically masked in evidence snippets, terminal tables, JSON reports, step summaries, and logs.
-- **Untrusted Input Protection:** Traversal defends against symlink boundary escapes, path traversal attacks, and recursion loops.
-- **No Untrusted Execution:** Caulk never invokes project scripts, loads modules dynamically, or installs dependencies from scanned manifests.
-- **Network Boundaries:** Network calls are disabled by default. The optional `--check-vulns` flag queries only package coordinates (`name` and resolved `version`) against the public OSV batch API (`api.osv.dev`). Proprietary source code, file paths, and credentials are **never** transmitted.
-- **Safe CI Permissions:** Example workflows and actions use minimal `contents: read` permissions. Caulk does not request write permissions or comment on PRs through privileged tokens.
-
-See [docs/threat-model.md](docs/threat-model.md) for detailed threat modeling.
+- **Implemented:** Working-tree secrets/config/dependency/Python SAST rules (`SEC001`–`SEC009`, `CFG001`–`CFG004`, `DEP001`–`DEP003`, `SAST001`–`SAST004`), Git history scanning with shallow-clone protection, SARIF 2.1.0, pre-commit hook, inline suppressions, Web Security Inspector (`WEB001`–`WEB022`), and Offline Log Analyzer (`LOG001`–`LOG007`).
+- **Planned:** `yarn.lock`, `pnpm-lock.yaml`, and `Pipfile.lock` parsing; IaC rules (Terraform/GitHub Actions); additional Python SSRF SAST checks.
+- **Under Consideration:** Standalone desktop packaging and GUI report viewer.
 
 ---
 
-## 10. Roadmap
+## 13. Contributing & Security Reporting
 
-- [x] Initial CLI, deterministic discovery engine, finding data models, and redaction.
-- [x] MVP Secret rules (`SEC001`-`SEC008`).
-- [x] MVP Configuration rules (`CFG001`-`CFG004`).
-- [x] Python and JavaScript dependency inventory & optional OSV advisory integration.
-- [x] Automated CI testing across Ubuntu and Windows for Python 3.11, 3.12, 3.13.
-- [x] Official GitHub Action composite action (`action.yml`) with automated step summary generation.
-- [ ] Self-contained Windows `.exe` packaged via PyInstaller.
-- [ ] Git pre-commit hook integration.
-- [ ] SARIF report format for GitHub Advanced Security code scanning tab.
-- [ ] Standalone desktop GUI.
-
----
-
-## 11. License & Security Reporting
-
-- **License:** Open source under the [MIT License](LICENSE).
-- **Security Vulnerabilities:** Please report security issues privately via [GitHub Private Vulnerability Reporting](https://github.com/kunal-gswm/caulk/security/advisories) as detailed in [SECURITY.md](SECURITY.md).
+- **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md), [docs/writing-rules.md](docs/writing-rules.md), and our [Code of Conduct](CODE_OF_CONDUCT.md).
+- **Security Vulnerabilities:** Report vulnerabilities privately via [GitHub Private Vulnerability Reporting](https://github.com/kunal-gswm/caulk/security/advisories) as described in [SECURITY.md](SECURITY.md).
+- **License:** [MIT License](LICENSE).

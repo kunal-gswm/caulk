@@ -1,0 +1,5 @@
+[Wed Dec 16 10:00:10.123456 2026] [auth_basic:error] [pid 200] [client 192.0.2.99:51234] AH01617: user demo_user: authentication failure
+[Wed Dec 16 10:00:11.123456 2026] [auth_basic:error] [pid 200] [client 192.0.2.99:51235] AH01617: user demo_user: authentication failure
+[Wed Dec 16 10:00:12.123456 2026] [auth_basic:error] [pid 200] [client 192.0.2.99:51236] AH01617: user demo_user: authentication failure
+[Wed Dec 16 10:00:13.123456 2026] [auth_basic:error] [pid 200] [client 192.0.2.99:51237] AH01617: user demo_user: authentication failure
+[Wed Dec 16 10:00:14.123456 2026] [auth_basic:error] [pid 200] [client 192.0.2.99:51238] AH01617: user demo_user: authentication failure

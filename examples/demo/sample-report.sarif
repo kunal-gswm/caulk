@@ -1,0 +1,192 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "Caulk",
+          "semanticVersion": "0.5.0",
+          "informationUri": "https://github.com/kunal-gswm/caulk",
+          "rules": [
+            {
+              "id": "CFG001",
+              "name": "Application Debug Mode Explicitly Enabled",
+              "shortDescription": {
+                "text": "Application Debug Mode Explicitly Enabled"
+              },
+              "fullDescription": {
+                "text": "Application debug mode is hardcoded to enabled (True). In production, debug mode often exposes interactive execution consoles, sensitive stack traces, and environment variables."
+              },
+              "help": {
+                "text": "1. Set DEBUG via an environment variable that defaults to False (e.g. os.getenv('DEBUG', 'False').lower() == 'true').\n2. Ensure DEBUG is disabled (False) in all staging and production deployments."
+              },
+              "properties": {
+                "category": "CONFIGURATION",
+                "security-severity": "7.5"
+              }
+            },
+            {
+              "id": "SAST001",
+              "name": "Python SQL Injection",
+              "shortDescription": {
+                "text": "Python SQL Injection"
+              },
+              "fullDescription": {
+                "text": "Unsanitized dynamic value formatted into SQL query string and executed by database driver."
+              },
+              "help": {
+                "text": "Use parameterized queries or prepared statements (e.g. cursor.execute('SELECT * FROM users WHERE id = %s', (user_id,))) instead of formatting strings."
+              },
+              "properties": {
+                "category": "SAST",
+                "security-severity": "7.5"
+              }
+            },
+            {
+              "id": "SAST002",
+              "name": "Command Injection via Shell Execution",
+              "shortDescription": {
+                "text": "Command Injection via Shell Execution"
+              },
+              "fullDescription": {
+                "text": "Unsanitized dynamic value passed to shell execution function (e.g. os.system, subprocess with shell=True)."
+              },
+              "help": {
+                "text": "Avoid shell=True and pass command arguments as a list of strings directly to subprocess.run or subprocess.Popen without invoking the shell."
+              },
+              "properties": {
+                "category": "SAST",
+                "security-severity": "7.5"
+              }
+            },
+            {
+              "id": "SEC002",
+              "name": "AWS Access Key ID Detected",
+              "shortDescription": {
+                "text": "AWS Access Key ID Detected"
+              },
+              "fullDescription": {
+                "text": "A 20-character AWS Access Key ID (AKIA or ASIA prefix) was detected in repository code. Exposing AWS credentials can lead to complete cloud account takeover."
+              },
+              "help": {
+                "text": "1. Deactivate and delete this access key in the AWS IAM Console immediately.\n2. Audit AWS CloudTrail logs for unauthorized API calls.\n3. Use AWS IAM Roles or Secrets Manager instead of static long-term keys."
+              },
+              "properties": {
+                "category": "SECRET",
+                "security-severity": "9.5"
+              }
+            }
+          ]
+        }
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": [
+            {
+              "level": "note",
+              "message": {
+                "text": "External dependency vulnerability advisories were skipped (offline mode). Enable with --check-vulns."
+              }
+            }
+          ]
+        }
+      ],
+      "results": [
+        {
+          "ruleId": "SEC002",
+          "level": "error",
+          "message": {
+            "text": "A 20-character AWS Access Key ID (AKIA or ASIA prefix) was detected in repository code. Exposing AWS credentials can lead to complete cloud account takeover. Evidence: AWS Key detected: AKIA************MPLE"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 12
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "caulkFingerprint/v1": "39b4839393b05a30ee455d1665438965"
+          }
+        },
+        {
+          "ruleId": "CFG001",
+          "level": "error",
+          "message": {
+            "text": "Application debug mode is hardcoded to enabled (True). In production, debug mode often exposes interactive execution consoles, sensitive stack traces, and environment variables. Evidence: Hardcoded Django debug mode: 'DEBUG = True'"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 15
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "caulkFingerprint/v1": "f45f3c7c11070f1cd03eeffd74c3047e"
+          }
+        },
+        {
+          "ruleId": "SAST001",
+          "level": "error",
+          "message": {
+            "text": "Unsanitized dynamic value formatted into SQL query string and executed by database driver. Evidence: db_cursor.execute(f\"SELECT * FROM users WHERE id = '{user_id}'\")"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 22
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "caulkFingerprint/v1": "988ac168bba200935f1554bf162c1329"
+          }
+        },
+        {
+          "ruleId": "SAST002",
+          "level": "error",
+          "message": {
+            "text": "Unsanitized dynamic value passed to shell execution function (e.g. os.system, subprocess with shell=True). Evidence: subprocess.run(f'ping -c 1 {host}', shell=True)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app.py",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 29
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "caulkFingerprint/v1": "dd9e17b0924447a49f182a8568af2ff6"
+          }
+        }
+      ]
+    }
+  ]
+}
