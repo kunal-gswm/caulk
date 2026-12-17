@@ -237,7 +237,11 @@ class DockerRootUserRule(Rule):
 
 
 class DockerfileSecretExposureRule(Rule):
-    """Detects sensitive files or credentials embedded in Dockerfile commands."""
+    """Detects sensitive files or credentials embedded in Dockerfile commands.
+
+    Non-secret template files (.env.example, .env.sample, .env.template, .env.test)
+    are intentionally excluded so example configurations can be copied safely.
+    """
 
     rule_id = "CFG004"
     title = "Sensitive Credential or Key Copied in Dockerfile"
@@ -263,7 +267,11 @@ class DockerfileSecretExposureRule(Rule):
     ]
 
     _SENSITIVE_TARGETS = re.compile(
-        r"""\b(?:COPY|ADD)\s+.*\b(?:id_rsa|id_ecdsa|id_ed25519|\.env|service-account.*\.json|credentials\.json)\b""",
+        r"""^\s*(?:COPY|ADD)\s+(?:[^\r\n]*?[\s/])?(?:"""
+        r"""(?:id_rsa|id_ecdsa|id_ed25519)(?=$|[\s/])|"""
+        r"""\.env(?!\.(?:example|sample|template|test)(?=$|[\s/]))(?:\.[a-z0-9_-]+)*(?=$|[\s/])|"""
+        r"""(?:service-account[^\s/]*\.json|credentials\.json)(?=$|[\s/])"""
+        r""")""",
         re.IGNORECASE,
     )
     _ENV_SECRET_PATTERN = re.compile(
