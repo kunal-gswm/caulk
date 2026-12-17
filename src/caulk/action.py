@@ -162,37 +162,85 @@ def _fail_action(
     return exit_code
 
 
+def _get_checkout_root(target_path: Path) -> Path:
+    """Return the resolved git repository root if available, else resolved target_path."""
+    resolved_target = target_path.resolve()
+    try:
+        res = run_git(resolved_target, ["rev-parse", "--show-toplevel"], timeout=5)
+        if res.returncode == 0 and res.stdout.strip():
+            return Path(res.stdout.strip()).resolve()
+    except OSError:
+        pass
+    return resolved_target
+
+
 def _resolve_trusted_config_args(
     env: Mapping[str, str],
     target_path: Path,
     workspace: str | None,
     runner_temp: str,
+    err_stream: TextIO,
 ) -> tuple[list[str], Path | None]:
     """Resolve trusted configuration arguments for Action scans.
 
     On pull requests, never auto-load .caulk.toml from the untrusted PR head:
-    prefer explicit INPUT_CONFIG, then the base branch's .caulk.toml, else --no-config.
+    prefer explicit INPUT_CONFIG (outside the scanned checkout), then the base
+    branch's .caulk.toml, else --no-config.
     """
+    event_name = (env.get("GITHUB_EVENT_NAME") or "").strip().lower()
+    base_ref = (env.get("GITHUB_BASE_REF") or "").strip()
+    is_pr_context = event_name in ("pull_request", "pull_request_target") or bool(base_ref)
+
     raw_config = (env.get("INPUT_CONFIG") or "").strip()
     if raw_config:
         cfg_path = resolve_target_path(raw_config, workspace)
+        if is_pr_context:
+            cfg_resolved = cfg_path.resolve()
+            checkout_root = _get_checkout_root(target_path)
+            if cfg_resolved == checkout_root or cfg_resolved.is_relative_to(checkout_root):
+                raise ValueError(
+                    "Trusted config path cannot reside inside the scanned PR checkout "
+                    f"(resolved to '{cfg_resolved}'). Provide an external config path or rely on base-branch config."
+                )
         if not cfg_path.is_file():
             raise FileNotFoundError(f"Trusted configuration file not found: {cfg_path}")
         return ["--config", str(cfg_path)], None
 
-    event_name = (env.get("GITHUB_EVENT_NAME") or "").strip().lower()
-    base_ref = (env.get("GITHUB_BASE_REF") or "").strip()
-    if event_name in ("pull_request", "pull_request_target") or base_ref:
-        candidates = [f"origin/{base_ref}", base_ref] if base_ref else []
-        for ref in candidates:
-            try:
-                res = run_git(target_path, ["show", f"{ref}:.caulk.toml"], timeout=5)
-            except OSError:
-                continue
-            if res.returncode == 0 and res.stdout.strip():
-                temp_cfg = Path(runner_temp) / f"caulk-base-config-{uuid.uuid4().hex[:8]}.toml"
-                temp_cfg.write_text(res.stdout, encoding="utf-8")
-                return ["--config", str(temp_cfg)], temp_cfg
+    if is_pr_context:
+        if base_ref:
+            candidates = (
+                [base_ref] if base_ref.startswith("origin/") else [f"origin/{base_ref}", base_ref]
+            )
+            ref_resolved = False
+            for ref in candidates:
+                try:
+                    rev = run_git(target_path, ["rev-parse", "--verify", ref], timeout=5)
+                except OSError:
+                    continue
+                if rev.returncode != 0:
+                    continue
+                ref_resolved = True
+                try:
+                    res = run_git(target_path, ["show", f"{ref}:.caulk.toml"], timeout=5)
+                except OSError:
+                    ref_resolved = False
+                    break
+                if res.returncode == 0 and res.stdout.strip():
+                    temp_cfg = Path(runner_temp) / f"caulk-base-config-{uuid.uuid4().hex[:8]}.toml"
+                    temp_cfg.write_text(res.stdout, encoding="utf-8")
+                    return ["--config", str(temp_cfg)], temp_cfg
+                break
+            if not ref_resolved:
+                err_stream.write(
+                    f"Warning: Could not read base branch '{base_ref}' config "
+                    "(ensure actions/checkout uses fetch-depth: 0 or fetches the base branch); "
+                    "falling back to --no-config.\n"
+                )
+        else:
+            err_stream.write(
+                "Warning: Could not determine GITHUB_BASE_REF to read base branch config "
+                "(ensure actions/checkout uses fetch-depth: 0); falling back to --no-config.\n"
+            )
         return ["--no-config"], None
 
     return [], None
@@ -252,24 +300,25 @@ def run_action(
             output_file,
         )
 
-    # 3. Resolve trusted config (block PR head .caulk.toml bypass)
+    # 3. Resolve trusted config (block PR head .caulk.toml bypass for both scan and scan-history)
     runner_temp = env.get("RUNNER_TEMP") or tempfile.gettempdir()
     temp_base_config: Path | None = None
-    if not scan_history:
-        try:
-            config_args, temp_base_config = _resolve_trusted_config_args(
-                env, target_path, workspace, runner_temp
-            )
-        except Exception as err:
-            return _fail_action(
-                f"Configuration error: {err}",
-                EXIT_USAGE_ERROR,
-                err_stream,
-                summary_file,
-                output_file,
-            )
-    else:
-        config_args = []
+    try:
+        config_args, temp_base_config = _resolve_trusted_config_args(
+            env, target_path, workspace, runner_temp, err_stream
+        )
+    except Exception as err:
+        return _fail_action(
+            f"Configuration error: {err}",
+            EXIT_USAGE_ERROR,
+            err_stream,
+            summary_file,
+            output_file,
+        )
+
+    event_name = (env.get("GITHUB_EVENT_NAME") or "").strip().lower()
+    base_ref = (env.get("GITHUB_BASE_REF") or "").strip()
+    is_pr_context = event_name in ("pull_request", "pull_request_target") or bool(base_ref)
 
     # 4. Determine Report Output Destination in Runner Temp
     report_file = Path(runner_temp) / f"caulk-report-{uuid.uuid4().hex[:8]}.json"
@@ -288,6 +337,7 @@ def run_action(
                 threshold.value,
                 "--output",
                 str(report_file),
+                *config_args,
             ]
         )
     else:
@@ -302,6 +352,11 @@ def run_action(
                 *config_args,
             ]
         )
+        if is_pr_context:
+            if base_ref:
+                cmd.extend(["--pr-base-ref", base_ref])
+            else:
+                cmd.append("--no-inline-suppressions")
         if check_vulns:
             cmd.append("--check-vulns")
         else:

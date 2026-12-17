@@ -308,6 +308,20 @@ def scan_command(
             help="Rule IDs to disable for this scan (e.g. SAST001).",
         ),
     ] = None,
+    pr_base_ref: Annotated[
+        str | None,
+        typer.Option(
+            "--pr-base-ref",
+            help="Git base ref for PR context; inline suppressions added since this ref are ignored.",
+        ),
+    ] = None,
+    no_inline_suppressions: Annotated[
+        bool,
+        typer.Option(
+            "--no-inline-suppressions",
+            help="Ignore all inline caulk: ignore suppression comments.",
+        ),
+    ] = False,
 ) -> None:
     """Scan a project directory for security vulnerabilities and misconfigurations."""
     # 1. Validate target directory
@@ -362,7 +376,12 @@ def scan_command(
 
     # 4. Execute scan
     try:
-        scanner = CaulkScanner(config=caulk_config, categories=cat_filter)
+        scanner = CaulkScanner(
+            config=caulk_config,
+            categories=cat_filter,
+            pr_base_ref=pr_base_ref,
+            no_inline_suppressions=no_inline_suppressions,
+        )
         result = scanner.scan(target_resolved)
     except Exception as err:
         err_console.print(f"[bold red]Scanner Execution Error:[/bold red] {err}")
@@ -603,7 +622,12 @@ def history_scan_command(
             raise typer.Exit(code=EXIT_USAGE_ERROR) from err
 
     try:
-        caulk_config = CaulkConfig.load(config_path=config, base_dir=target_resolved)
+        if config is not None:
+            caulk_config = CaulkConfig.load(config_path=config, base_dir=target_resolved)
+        elif no_config:
+            caulk_config = CaulkConfig(exclude_patterns=list(DEFAULT_EXCLUDED_PATTERNS))
+        else:
+            caulk_config = CaulkConfig.load(config_path=None, base_dir=target_resolved)
     except Exception as err:
         err_console.print(f"[bold red]Configuration Error:[/bold red] {err}")
         raise typer.Exit(code=EXIT_USAGE_ERROR) from err

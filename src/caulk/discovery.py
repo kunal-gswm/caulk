@@ -207,11 +207,14 @@ def discover_project(
                 )
                 continue
 
-            # Binary check on sample before size limit so large binary assets skip cleanly
+            # Read sample for NUL-byte binary check (and PostScript/PDF header check if oversized)
             try:
                 with open(file_path, "rb") as bf:
                     sample = bf.read(min(8192, stat_result.st_size))
-                    if is_binary_content(sample):
+                    is_oversized = stat_result.st_size > cfg.max_file_size_bytes
+                    if is_binary_content(sample) or (
+                        is_oversized and sample.startswith((b"%!PS-Adobe-", b"%PDF-"))
+                    ):
                         inventory.skipped.append(SkippedFile(rel_path=rel_f, reason="binary_file"))
                         continue
             except (OSError, PermissionError) as err:
