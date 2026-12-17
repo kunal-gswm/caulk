@@ -17,6 +17,7 @@ from caulk.models import Confidence, Finding, FindingCategory, Severity
 from caulk.redaction import (
     is_sensitive_credential_name,
     mask_secret,
+    normalize_credential_tokens,
     redact_connection_string,
     redact_line,
 )
@@ -538,6 +539,8 @@ class HardcodedCredentialAssignmentRule(Rule):
 
     _DOTTED_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
     _ROUTE_PATH_RE = re.compile(r"^(?:[A-Za-z0-9_.:-]+/)+[A-Za-z0-9_.:-]*/?$")
+    _OS_ENVIRON_REF_RE = re.compile(r"^os\.environ/[A-Z][A-Z0-9_]*$")
+    _UPPER_CONST_RE = re.compile(r"^[A-Z][A-Z0-9_]+$")
     _PASSWORD_HASH_PREFIXES = (
         "pbkdf2_",
         "argon2$",
@@ -552,7 +555,7 @@ class HardcodedCredentialAssignmentRule(Rule):
     )
 
     @classmethod
-    def _is_plausible_secret(cls, value: str) -> bool:
+    def _is_plausible_secret(cls, value: str, var_name: str = "") -> bool:
         """Evaluate whether a credential literal has sufficient complexity and is not a placeholder."""
         if is_placeholder_string(value):
             return False
@@ -561,6 +564,14 @@ class HardcodedCredentialAssignmentRule(Rule):
         if any(ch.isspace() for ch in value):
             return False
         if lowered.startswith(("http://", "https://", "/", "./", "../", "$", "${", "{{", "<")):
+            return False
+        if cls._OS_ENVIRON_REF_RE.match(value):
+            return False
+        if (
+            var_name
+            and cls._UPPER_CONST_RE.match(value)
+            and normalize_credential_tokens(value) == normalize_credential_tokens(var_name)
+        ):
             return False
         if lowered.startswith(cls._PASSWORD_HASH_PREFIXES):
             return False
@@ -630,7 +641,7 @@ class HardcodedCredentialAssignmentRule(Rule):
                             var_name = node.target.id
                             value = node.value.value
                             if is_sensitive_credential_name(var_name) and self._is_plausible_secret(
-                                value
+                                value, var_name
                             ):
                                 ln = node.lineno
                                 if ln not in flagged_lines and 1 <= ln <= len(lines):
@@ -665,7 +676,7 @@ class HardcodedCredentialAssignmentRule(Rule):
                 value = match.group(4)
                 if not is_sensitive_credential_name(var_name):
                     continue
-                if not self._is_plausible_secret(value):
+                if not self._is_plausible_secret(value, var_name):
                     continue
                 matched = True
                 masked_line = redact_line(stripped)
@@ -682,7 +693,9 @@ class HardcodedCredentialAssignmentRule(Rule):
                 if match_unquoted:
                     var_name = match_unquoted.group(1)
                     value = match_unquoted.group(2)
-                    if is_sensitive_credential_name(var_name) and self._is_plausible_secret(value):
+                    if is_sensitive_credential_name(var_name) and self._is_plausible_secret(
+                        value, var_name
+                    ):
                         masked_line = redact_line(stripped)
                         findings.append(
                             self.create_finding(
