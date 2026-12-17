@@ -95,7 +95,7 @@ def test_secret_detection_and_redaction_for_camel_case_uris_and_ai_keys(tmp_path
     """Verify SEC002/SEC006/SEC007/SEC009 detection and full redaction across JSON and SARIF."""
     raw_secrets = [
         "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY99",
-        "AKIAIOSFODNN7EXAMPLE",
+        "AKIAFAKEKEY987654321",
         "MyCamelApiKeyValueForTesting99!",
         "MySuperSecretKeyValueForTesting99!",
         "ClientSecretValueForTesting12345!",
@@ -264,7 +264,7 @@ def test_reproducible_security_benchmark_corpus(tmp_path: Path, case_type: str) 
             'AWS_SECRET_ACCESS_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY99"\n',
             "SEC007",
         ),
-        ("pos_11.py", 'AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\n', "SEC002"),
+        ("pos_11.py", 'AWS_ACCESS_KEY_ID = "AKIAFAKEKEY987654321"\n', "SEC002"),
         ("pos_12.py", 'apiKey = "MyCamelApiKeyValueForTesting99!"\n', "SEC007"),
         ("pos_13.py", 'secretKey = "MySuperSecretKeyValueForTesting99!"\n', "SEC007"),
         ("pos_14.py", 'clientSecret = "ClientSecretValueForTesting12345!"\n', "SEC007"),

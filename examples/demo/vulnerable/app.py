@@ -9,7 +9,7 @@ ALL CREDENTIALS IN THIS FILE ARE SYNTHETIC DOCUMENTATION EXAMPLES.
 import subprocess
 
 # SEC002: Synthetic AWS Access Key ID (standard AWS documentation example)
-AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"
+AWS_ACCESS_KEY_ID = "AKIAFAKEKEY987654321"
 
 # CFG001: Application debug mode explicitly enabled in code
 DEBUG = True

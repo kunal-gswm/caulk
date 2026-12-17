@@ -1,7 +1,7 @@
 """Synthetic vulnerable test file for Caulk rule verification."""
 
 # SEC002: Synthetic AWS Access Key from official AWS documentation examples
-AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"
+AWS_ACCESS_KEY_ID = "AKIAFAKEKEY987654321"
 
 # SEC003: Synthetic GitHub PAT pattern
 GITHUB_TOKEN = "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"

@@ -37,7 +37,7 @@ def test_inline_rule_suppression(tmp_path: Path) -> None:
     app_py = tmp_path / "app.py"
     app_py.write_text(
         "DEBUG = True  # caulk: ignore CFG001 - intentional dev flag\n"
-        'AWS_KEY = "AKIAIOSFODNN7EXAMPLE"\n',
+        'AWS_KEY = "AKIAFAKEKEY987654321"\n',
         encoding="utf-8",
     )
     result = CaulkScanner().scan(tmp_path)

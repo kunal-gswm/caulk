@@ -6,6 +6,7 @@ Heuristics suppress obvious examples, placeholders, and dummy values.
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 from pathlib import Path
@@ -16,6 +17,7 @@ from caulk.models import Confidence, Finding, FindingCategory, Severity
 from caulk.redaction import (
     is_sensitive_credential_name,
     mask_secret,
+    normalize_credential_tokens,
     redact_connection_string,
     redact_line,
 )
@@ -49,6 +51,17 @@ DUMMY_EXACT_VALUES = {
     "false",
 }
 
+DUMMY_SUBSTRINGS = (
+    "change-me",
+    "change_me",
+    "changeme",
+    "placeholder",
+    "not-a-real-secret",
+    "not_a_real_secret",
+    "do-not-use",
+    "do_not_use",
+)
+
 DUMMY_CONNECTION_PATTERNS = [
     ":password@localhost",
     ":password@127.0.0.1",
@@ -77,6 +90,21 @@ def is_placeholder_string(value: str) -> bool:
 
     # Exact match on known placeholder names
     if val_lower in DUMMY_EXACT_VALUES:
+        return True
+
+    if any(sub in val_lower for sub in DUMMY_SUBSTRINGS):
+        return True
+
+    if val_lower.endswith("examplekey"):
+        return True
+
+    if not any(c.isdigit() for c in val_clean) and (
+        (
+            val_lower.startswith(("your_", "your-"))
+            and any(kw in val_lower for kw in ("key", "token", "secret", "password", "pass"))
+        )
+        or val_lower.endswith(("_goes_here", "-goes-here"))
+    ):
         return True
 
     # Repeating single character (e.g. '000000000000' or 'xxxxxxxxxxxx')
@@ -173,7 +201,9 @@ class AWSAccessKeyRule(Rule):
         for line_num, line in enumerate(lines, start=1):
             for match in self._PATTERN.finditer(line):
                 key = match.group(1)
-                # Suppress obvious repeating keys e.g. AKIA0000000000000000 or AKIAXXXXXXXXXXXXXXXX
+                # Suppress documented dummy/example keys and repeating characters
+                if key == "AKIAIOSFODNN7EXAMPLE" or key.endswith("EXAMPLE"):
+                    continue
                 suffix = key[4:]
                 if len(set(suffix)) <= 1:
                     continue
@@ -332,7 +362,12 @@ class SlackWebhookRule(Rule):
 
         for line_num, line in enumerate(lines, start=1):
             for match in self._PATTERN.finditer(line):
-                if is_placeholder_string(match.group(3)):
+                team_id, bot_id, token = match.group(1), match.group(2), match.group(3)
+                if is_placeholder_string(token):
+                    continue
+                if team_id in ("T00000000", "T1234") and bot_id in ("B00000000", "B5678"):
+                    continue
+                if token.lower().startswith("abcdefgh") or len(token) < 12:
                     continue
 
                 findings.append(
@@ -407,8 +442,12 @@ class DatabaseConnectionStringRule(Rule):
                 password = match.group(3)
                 host = match.group(4)
 
-                # Check dummy or localhost combinations
+                # Check dummy or interpolated passwords
                 if is_placeholder_string(password) or is_placeholder_string(user):
+                    continue
+                if (password.startswith("{") and password.endswith("}")) or (
+                    password.startswith("${") and password.endswith("}")
+                ):
                     continue
                 if any(dummy in raw_match.lower() for dummy in DUMMY_CONNECTION_PATTERNS):
                     continue
@@ -418,13 +457,29 @@ class DatabaseConnectionStringRule(Rule):
                     "127.0.0.1",
                     "0.0.0.0",
                     "::1",
-                ) and password.lower() in (
-                    "root",
-                    "password",
+                    "db",
                     "postgres",
-                    "admin",
-                    "pass",
-                    "test",
+                    "postgresql",
+                    "mysql",
+                    "mariadb",
+                    "redis",
+                    "mongo",
+                    "mongodb",
+                    "rabbitmq",
+                    "amqp",
+                    "database",
+                    "cache",
+                ) and (
+                    user.lower() == password.lower()
+                    or password.lower()
+                    in (
+                        "root",
+                        "password",
+                        "postgres",
+                        "admin",
+                        "pass",
+                        "test",
+                    )
                 ):
                     continue
 
@@ -482,8 +537,25 @@ class HardcodedCredentialAssignmentRule(Rule):
         ".zsh",
     }
 
-    @staticmethod
-    def _is_plausible_secret(value: str) -> bool:
+    _DOTTED_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
+    _ROUTE_PATH_RE = re.compile(r"^(?:[A-Za-z0-9_.:-]+/)+[A-Za-z0-9_.:-]*/?$")
+    _OS_ENVIRON_REF_RE = re.compile(r"^os\.environ/[A-Z][A-Z0-9_]*$")
+    _UPPER_CONST_RE = re.compile(r"^[A-Z][A-Z0-9_]+$")
+    _PASSWORD_HASH_PREFIXES = (
+        "pbkdf2_",
+        "argon2$",
+        "$argon2",
+        "$2a$",
+        "$2b$",
+        "$2y$",
+        "scrypt$",
+        "bcrypt$",
+        "$5$",
+        "$6$",
+    )
+
+    @classmethod
+    def _is_plausible_secret(cls, value: str, var_name: str = "") -> bool:
         """Evaluate whether a credential literal has sufficient complexity and is not a placeholder."""
         if is_placeholder_string(value):
             return False
@@ -492,6 +564,28 @@ class HardcodedCredentialAssignmentRule(Rule):
         if any(ch.isspace() for ch in value):
             return False
         if lowered.startswith(("http://", "https://", "/", "./", "../", "$", "${", "{{", "<")):
+            return False
+        if cls._OS_ENVIRON_REF_RE.match(value):
+            return False
+        if (
+            var_name
+            and cls._UPPER_CONST_RE.match(value)
+            and normalize_credential_tokens(value) == normalize_credential_tokens(var_name)
+        ):
+            return False
+        if lowered.startswith(cls._PASSWORD_HASH_PREFIXES):
+            return False
+        # Dotted Python/config paths without digits (e.g. audio.tts.openai.api_key, allauth.account.forms.ChangePasswordForm)
+        if (
+            not value.startswith("eyJ")
+            and not any(c.isdigit() for c in value)
+            and cls._DOTTED_PATH_RE.match(value)
+        ):
+            return False
+        # Relative URL routes (e.g. user/:id/set-password/)
+        if ("/:" in value or "/{" in value or value.endswith("/")) and cls._ROUTE_PATH_RE.match(
+            value
+        ):
             return False
         if len(set(lowered)) < 4:
             return False
@@ -527,19 +621,62 @@ class HardcodedCredentialAssignmentRule(Rule):
 
         findings: list[Finding] = []
         lines = context.get_lines(file)
+        flagged_lines: set[int] = set()
+        annotation_const_positions: set[tuple[int, int]] = set()
+
+        if ext == ".py":
+            tree = context.get_ast(file)
+            if tree is not None:
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.AnnAssign):
+                        for sub in ast.walk(node.annotation):
+                            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                                annotation_const_positions.add((sub.lineno, sub.col_offset))
+                        if (
+                            isinstance(node.target, ast.Name)
+                            and isinstance(node.value, ast.Constant)
+                            and isinstance(node.value.value, str)
+                            and len(node.value.value) >= 12
+                        ):
+                            var_name = node.target.id
+                            value = node.value.value
+                            if is_sensitive_credential_name(var_name) and self._is_plausible_secret(
+                                value, var_name
+                            ):
+                                ln = node.lineno
+                                if ln not in flagged_lines and 1 <= ln <= len(lines):
+                                    flagged_lines.add(ln)
+                                    masked_line = redact_line(lines[ln - 1].strip())
+                                    findings.append(
+                                        self.create_finding(
+                                            file_path=file.rel_path,
+                                            line_number=ln,
+                                            evidence=f"Credential assignment '{var_name}': {masked_line}",
+                                        )
+                                    )
+                    elif isinstance(node, ast.arg) and node.annotation is not None:
+                        for sub in ast.walk(node.annotation):
+                            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                                annotation_const_positions.add((sub.lineno, sub.col_offset))
 
         for line_num, line in enumerate(lines, start=1):
+            if line_num in flagged_lines:
+                continue
             stripped = line.strip()
             if stripped.startswith("#"):
                 continue
 
             matched = False
             for match in self._QUOTED_PATTERN.finditer(line):
+                if annotation_const_positions:
+                    col_byte = len(line[: match.start(3)].encode("utf-8"))
+                    if (line_num, col_byte) in annotation_const_positions:
+                        continue
                 var_name = match.group(2)
                 value = match.group(4)
                 if not is_sensitive_credential_name(var_name):
                     continue
-                if not self._is_plausible_secret(value):
+                if not self._is_plausible_secret(value, var_name):
                     continue
                 matched = True
                 masked_line = redact_line(stripped)
@@ -556,7 +693,9 @@ class HardcodedCredentialAssignmentRule(Rule):
                 if match_unquoted:
                     var_name = match_unquoted.group(1)
                     value = match_unquoted.group(2)
-                    if is_sensitive_credential_name(var_name) and self._is_plausible_secret(value):
+                    if is_sensitive_credential_name(var_name) and self._is_plausible_secret(
+                        value, var_name
+                    ):
                         masked_line = redact_line(stripped)
                         findings.append(
                             self.create_finding(

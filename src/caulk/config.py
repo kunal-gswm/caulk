@@ -57,8 +57,8 @@ DEFAULT_CONFIG_TEMPLATE = """# Caulk Security Scanner Configuration
 # Minimum severity level to cause non-zero exit code (CRITICAL, HIGH, MEDIUM, LOW, INFO)
 fail_threshold = "HIGH"
 
-# Maximum file size in bytes to scan (default: 2MB)
-max_file_size_bytes = 2097152
+# Maximum file size in bytes to scan (default: 5MB)
+max_file_size_bytes = 5242880
 
 # Maximum directory depth to traverse
 max_directory_depth = 30
@@ -87,7 +87,7 @@ class CaulkConfig:
     """Loaded configuration for a Caulk scan."""
 
     fail_threshold: Severity = Severity.HIGH
-    max_file_size_bytes: int = 2 * 1024 * 1024  # 2 MB
+    max_file_size_bytes: int = 5 * 1024 * 1024  # 5 MB
     max_directory_depth: int = 30
     exclude_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDED_PATTERNS))
     enable_advisories: bool = False
@@ -134,7 +134,7 @@ class CaulkConfig:
         threshold = Severity.from_string(raw_threshold)
 
         # Parse max file size
-        max_size = int(scanner_data.get("max_file_size_bytes", 2 * 1024 * 1024))
+        max_size = int(scanner_data.get("max_file_size_bytes", 5 * 1024 * 1024))
         if max_size <= 0:
             raise ValueError("max_file_size_bytes must be greater than 0")
 

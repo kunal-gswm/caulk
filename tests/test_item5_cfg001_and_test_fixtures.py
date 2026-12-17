@@ -41,7 +41,7 @@ def test_test_fixtures_are_still_scanned_with_lowered_severity_and_confidence(
         encoding="utf-8",
     )
     (tests_dir / "creds.py").write_text(
-        'AWS_KEY = "AKIAIOSFODNN7EXAMPLE"\n',
+        'AWS_KEY = "AKIAFAKEKEY987654321"\n',
         encoding="utf-8",
     )
 
