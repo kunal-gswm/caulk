@@ -38,7 +38,7 @@ def test_history_scan_honors_no_config(tmp_path: Path) -> None:
     _init_git_repo(repo)
     (repo / ".caulk.toml").write_text('[scanner]\nexclude = ["*"]\n', encoding="utf-8")
     (repo / "secret.py").write_text(
-        'AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\n', encoding="utf-8"
+        'AWS_ACCESS_KEY_ID = "AKIAFAKEKEY987654321"\n', encoding="utf-8"
     )
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
     subprocess.run(
@@ -69,7 +69,7 @@ def test_action_scan_history_uses_trusted_config_on_pr(tmp_path: Path) -> None:
         ["git", "-C", str(repo), "checkout", "-b", "pr-branch"], check=True, capture_output=True
     )
     (repo / ".caulk.toml").write_text('[scanner]\nexclude = ["*"]\n', encoding="utf-8")
-    (repo / "leak.py").write_text('AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\n', encoding="utf-8")
+    (repo / "leak.py").write_text('AWS_ACCESS_KEY_ID = "AKIAFAKEKEY987654321"\n', encoding="utf-8")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
     subprocess.run(
         ["git", "-C", str(repo), "commit", "-m", "pr leak"], check=True, capture_output=True

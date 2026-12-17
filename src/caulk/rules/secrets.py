@@ -95,6 +95,9 @@ def is_placeholder_string(value: str) -> bool:
     if any(sub in val_lower for sub in DUMMY_SUBSTRINGS):
         return True
 
+    if val_lower.endswith("examplekey"):
+        return True
+
     if val_lower.startswith(("your_", "your-")) and any(
         kw in val_lower for kw in ("key", "token", "secret", "password", "pass")
     ):
@@ -194,7 +197,9 @@ class AWSAccessKeyRule(Rule):
         for line_num, line in enumerate(lines, start=1):
             for match in self._PATTERN.finditer(line):
                 key = match.group(1)
-                # Suppress obvious repeating keys e.g. AKIA0000000000000000 or AKIAXXXXXXXXXXXXXXXX
+                # Suppress documented dummy/example keys and repeating characters
+                if key == "AKIAIOSFODNN7EXAMPLE" or key.endswith("EXAMPLE"):
+                    continue
                 suffix = key[4:]
                 if len(set(suffix)) <= 1:
                     continue
@@ -353,7 +358,12 @@ class SlackWebhookRule(Rule):
 
         for line_num, line in enumerate(lines, start=1):
             for match in self._PATTERN.finditer(line):
-                if is_placeholder_string(match.group(3)):
+                team_id, bot_id, token = match.group(1), match.group(2), match.group(3)
+                if is_placeholder_string(token):
+                    continue
+                if team_id in ("T00000000", "T1234") and bot_id in ("B00000000", "B5678"):
+                    continue
+                if token.lower().startswith("abcdefgh") or len(token) < 12:
                     continue
 
                 findings.append(

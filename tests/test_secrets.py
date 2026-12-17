@@ -57,14 +57,14 @@ def test_private_key_negative(tmp_path: Path):
 
 def test_aws_access_key_positive(tmp_path: Path):
     rule = AWSAccessKeyRule()
-    content = 'AWS_ACCESS_KEY = "AKIAIOSFODNN7EXAMPLE"'
+    content = 'AWS_ACCESS_KEY = "AKIAFAKEKEY987654321"'
     dfile, ctx = _make_context(tmp_path, "aws.py", content)
     findings = rule.scan_file(dfile, ctx)
 
     assert len(findings) == 1
     assert findings[0].rule_id == "SEC002"
-    assert "AKIAIOSFODNN7EXAMPLE" not in findings[0].evidence
-    assert "AKIA************MPLE" in findings[0].evidence
+    assert "AKIAFAKEKEY987654321" not in findings[0].evidence
+    assert "AKIA************4321" in findings[0].evidence
 
 
 def test_aws_access_key_dummy_negative(tmp_path: Path):

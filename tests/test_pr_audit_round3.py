@@ -133,14 +133,14 @@ def test_requests_logo_ai_recognized_as_binary(tmp_path: Path) -> None:
 def test_secrets_in_binary_named_and_pdf_prefixed_files_within_limit(tmp_path: Path) -> None:
     """Files within size limit are never skipped by extension or %PDF- header; only NUL-byte check applies."""
     (tmp_path / "keys.bin").write_text(
-        'AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\n', encoding="utf-8"
+        'AWS_ACCESS_KEY_ID = "AKIAFAKEKEY987654321"\n', encoding="utf-8"
     )
     (tmp_path / ".env.db").write_text("DB_PASSWORD=SuperSecretDbPass99\n", encoding="utf-8")
     (tmp_path / "config.pdf").write_text(
-        'AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\n', encoding="utf-8"
+        'AWS_ACCESS_KEY_ID = "AKIAFAKEKEY987654321"\n', encoding="utf-8"
     )
     (tmp_path / ".env").write_text(
-        '%PDF-1.4\nAWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\n', encoding="utf-8"
+        '%PDF-1.4\nAWS_ACCESS_KEY_ID = "AKIAFAKEKEY987654321"\n', encoding="utf-8"
     )
 
     res = CaulkScanner().scan(tmp_path)

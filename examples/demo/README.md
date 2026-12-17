@@ -32,7 +32,7 @@ caulk-security scan examples/demo/vulnerable
 **Expected Outcome:**
 - **Exit Code:** `1` (`EXIT_FINDINGS_BREACH_THRESHOLD`)
 - **Findings Count:** `4`
-  1. `SEC002` (CRITICAL | HIGH): AWS Access Key ID Detected (`AKIAIOSFODNN7EXAMPLE`, masked in evidence)
+  1. `SEC002` (CRITICAL | HIGH): AWS Access Key ID Detected (`AKIAFAKEKEY987654321`, masked in evidence)
   2. `CFG001` (HIGH | HIGH): Application Debug Mode Explicitly Enabled (`DEBUG = True`)
   3. `SAST001` (HIGH | HIGH): Python SQL Injection (f-string query passed to `execute()`)
   4. `SAST002` (HIGH | HIGH): Command Injection via Shell Execution (`shell=True` with dynamic input)

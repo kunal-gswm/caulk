@@ -34,8 +34,8 @@ def test_demo_vulnerable_project():
 
     # Verify secret evidence sanitization
     sec_finding = next(f for f in findings if f["rule_id"] == "SEC002")
-    assert "AKIAIOSFODNN7EXAMPLE" not in sec_finding["evidence"]
-    assert "AKIA************MPLE" in sec_finding["evidence"]
+    assert "AKIAFAKEKEY987654321" not in sec_finding["evidence"]
+    assert "AKIA************4321" in sec_finding["evidence"]
 
 
 def test_demo_safe_project():

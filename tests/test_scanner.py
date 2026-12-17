@@ -51,7 +51,7 @@ def test_scanner_vulnerable_project(fixtures_dir: Path):
     for finding in result.findings:
         assert "SuperSecretProdPassword123" not in finding.evidence
         assert "N3v3rGu3ssMeP@ss!" not in finding.evidence
-        assert "AKIAIOSFODNN7EXAMPLE" not in finding.evidence
+        assert "AKIAFAKEKEY987654321" not in finding.evidence
 
     # Check deterministic ordering: highest severity first
     for i in range(len(result.findings) - 1):
