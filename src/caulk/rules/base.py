@@ -52,6 +52,8 @@ class ScanContext:
     _sast_ext_cache: dict[Path, tuple[list[Finding], list[Finding]]] = field(
         default_factory=OrderedDict
     )
+    is_history_scan: bool = False
+    _repo_git_env_state: tuple[bool, set[str], set[str]] | None = None
     diagnostics: list[str] = field(default_factory=list)
 
     def clear_caches(self) -> None:
@@ -61,6 +63,7 @@ class ScanContext:
         self._ast_cache.clear()
         self._sast_cache.clear()
         self._sast_ext_cache.clear()
+        self._repo_git_env_state = None
 
     def record_diagnostic(self, message: str) -> None:
         """Record an analysis failure or coverage gap without duplicates."""
