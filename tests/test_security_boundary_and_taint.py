@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from caulk.cli import app
-from caulk.git_exec import build_git_command
+from caulk.git_exec import build_git_command, build_git_env, resolve_git_executable
 from caulk.history.scanner import GitHistoryScanner
 from caulk.models import Confidence
 from caulk.reporting.json_report import generate_json_report
@@ -69,6 +71,15 @@ def test_git_hostile_config_cannot_execute_commands(tmp_path: Path) -> None:
         capture_output=True,
     )
 
+    # Positive control: unhardened `git ls-files -z` must execute the core.fsmonitor marker
+    subprocess.run(
+        ["git", "-C", str(repo), "ls-files", "-z"],
+        check=True,
+        capture_output=True,
+    )
+    assert marker_fs.exists()
+    marker_fs.unlink()
+
     fs_res = CaulkScanner().scan(repo)
     hist_res = GitHistoryScanner(repo).scan()
 
@@ -79,10 +90,55 @@ def test_git_hostile_config_cannot_execute_commands(tmp_path: Path) -> None:
     assert any(f.rule_id == "SEC008" for f in hist_res.findings)
 
     cmd = build_git_command(repo, ["ls-files", "-z"])
+    assert Path(cmd[0]).name.lower().startswith("git")
     assert "-c" in cmd
     assert "core.fsmonitor=false" in cmd
     assert "diff.external=" in cmd
     assert "--no-pager" in cmd
+
+
+def test_git_env_sanitization_and_executable_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """build_git_env strips dangerous Git vars, disables global/system config, and preserves PATH."""
+    monkeypatch.setenv("GIT_EXEC_PATH", "/malicious/git-exec")
+    monkeypatch.setenv("GIT_EXTERNAL_DIFF", "python -c 'raise SystemExit(1)'")
+    monkeypatch.setenv("GIT_CONFIG_PARAMETERS", "'core.fsmonitor=evil'")
+    monkeypatch.setenv("GIT_ASKPASS", "/malicious/askpass")
+    monkeypatch.setenv("SSH_ASKPASS", "/malicious/ssh-askpass")
+    monkeypatch.setenv("CAULK_KEEP_PLATFORM_VAR", "preserved_value")
+
+    sanitized = build_git_env()
+    for blocked in (
+        "GIT_EXEC_PATH",
+        "GIT_EXTERNAL_DIFF",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
+    ):
+        assert blocked not in sanitized
+
+    assert sanitized["GIT_CONFIG_NOSYSTEM"] == "1"
+    assert sanitized["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert sanitized["GIT_TERMINAL_PROMPT"] == "0"
+    assert sanitized["CAULK_KEEP_PLATFORM_VAR"] == "preserved_value"
+    assert "PATH" in sanitized or "Path" in sanitized
+    assert Path(resolve_git_executable()).name.lower().startswith("git")
+
+    # Verify CaulkScanner and GitHistoryScanner still work with those env vars poisoned
+    repo = tmp_path / "env_repo"
+    repo.mkdir()
+    _init_repo(repo)
+    (repo / ".env").write_text("API_KEY=CommittedEnvRepoSecret99\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", ".env"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True
+    )
+
+    fs_res = CaulkScanner().scan(repo)
+    hist_res = GitHistoryScanner(repo).scan()
+    assert any(f.rule_id == "SEC008" for f in fs_res.findings)
+    assert any(f.rule_id == "SEC008" for f in hist_res.findings)
 
 
 def test_prefixed_camelcase_secret_normalization_and_cli_redaction(tmp_path: Path) -> None:

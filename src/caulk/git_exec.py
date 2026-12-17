@@ -7,10 +7,31 @@ cannot execute arbitrary commands during scanning.
 
 from __future__ import annotations
 
+import functools
+import os
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+
+_DANGEROUS_GIT_ENV_VARS: tuple[str, ...] = (
+    "GIT_EXEC_PATH",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_PAGER",
+    "GIT_TEMPLATE_DIR",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+)
 
 SAFE_GIT_CONFIG_FLAGS: tuple[str, ...] = (
     "-c",
@@ -28,6 +49,23 @@ SAFE_GIT_CONFIG_FLAGS: tuple[str, ...] = (
 )
 
 
+@functools.lru_cache(maxsize=1)
+def resolve_git_executable() -> str:
+    """Resolve the git executable path once for consistent invocation."""
+    return shutil.which("git") or "git"
+
+
+def build_git_env() -> dict[str, str]:
+    """Build a sanitized environment for Git subprocesses preserving platform defaults."""
+    env = os.environ.copy()
+    for var in _DANGEROUS_GIT_ENV_VARS:
+        env.pop(var, None)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
+
+
 def build_git_command(
     repo_path: Path | str,
     args: Sequence[str],
@@ -35,7 +73,7 @@ def build_git_command(
     no_pager: bool = True,
 ) -> list[str]:
     """Build a hardened Git command argument list targeting repo_path."""
-    cmd: list[str] = ["git", *SAFE_GIT_CONFIG_FLAGS]
+    cmd: list[str] = [resolve_git_executable(), *SAFE_GIT_CONFIG_FLAGS]
     if no_pager:
         cmd.append("--no-pager")
     cmd.extend(["-C", str(repo_path), *args])
@@ -60,6 +98,7 @@ def run_git(
         check=False,
         shell=False,
         timeout=timeout,
+        env=build_git_env(),
     )
 
 
@@ -85,6 +124,7 @@ def popen_git(
         "text": text,
         "bufsize": bufsize,
         "shell": False,
+        "env": build_git_env(),
     }
     if text:
         kwargs["encoding"] = encoding or "utf-8"
