@@ -49,6 +49,19 @@ DUMMY_EXACT_VALUES = {
     "false",
 }
 
+DUMMY_SUBSTRINGS = (
+    "change-me",
+    "change_me",
+    "changeme",
+    "placeholder",
+    "not-a-real-secret",
+    "not_a_real_secret",
+    "do-not-use",
+    "do_not_use",
+    "goes_here",
+    "goes-here",
+)
+
 DUMMY_CONNECTION_PATTERNS = [
     ":password@localhost",
     ":password@127.0.0.1",
@@ -77,6 +90,14 @@ def is_placeholder_string(value: str) -> bool:
 
     # Exact match on known placeholder names
     if val_lower in DUMMY_EXACT_VALUES:
+        return True
+
+    if any(sub in val_lower for sub in DUMMY_SUBSTRINGS):
+        return True
+
+    if val_lower.startswith(("your_", "your-")) and any(
+        kw in val_lower for kw in ("key", "token", "secret", "password", "pass")
+    ):
         return True
 
     # Repeating single character (e.g. '000000000000' or 'xxxxxxxxxxxx')
@@ -482,8 +503,23 @@ class HardcodedCredentialAssignmentRule(Rule):
         ".zsh",
     }
 
-    @staticmethod
-    def _is_plausible_secret(value: str) -> bool:
+    _DOTTED_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
+    _ROUTE_PATH_RE = re.compile(r"^(?:[A-Za-z0-9_.:-]+/)+[A-Za-z0-9_.:-]*/?$")
+    _PASSWORD_HASH_PREFIXES = (
+        "pbkdf2_",
+        "argon2$",
+        "$argon2",
+        "$2a$",
+        "$2b$",
+        "$2y$",
+        "scrypt$",
+        "bcrypt$",
+        "$5$",
+        "$6$",
+    )
+
+    @classmethod
+    def _is_plausible_secret(cls, value: str) -> bool:
         """Evaluate whether a credential literal has sufficient complexity and is not a placeholder."""
         if is_placeholder_string(value):
             return False
@@ -492,6 +528,16 @@ class HardcodedCredentialAssignmentRule(Rule):
         if any(ch.isspace() for ch in value):
             return False
         if lowered.startswith(("http://", "https://", "/", "./", "../", "$", "${", "{{", "<")):
+            return False
+        if lowered.startswith(cls._PASSWORD_HASH_PREFIXES):
+            return False
+        # Dotted Python/config paths (e.g. audio.tts.openai.api_key, allauth.account.forms.ChangePasswordForm)
+        if not value.startswith("eyJ") and cls._DOTTED_PATH_RE.match(value):
+            return False
+        # Relative URL routes (e.g. user/:id/set-password/)
+        if ("/:" in value or "/{" in value or value.endswith("/")) and cls._ROUTE_PATH_RE.match(
+            value
+        ):
             return False
         if len(set(lowered)) < 4:
             return False
