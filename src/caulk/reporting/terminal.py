@@ -9,6 +9,8 @@ Presents findings in an approachable format for developers, answering:
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -25,7 +27,46 @@ SEVERITY_STYLES = {
 }
 
 
-def render_terminal_report(result: ScanResult, console: Console | None = None) -> None:
+@dataclass
+class GroupedFinding:
+    """Findings grouped by rule, title, and evidence for compact terminal display."""
+
+    representative: Finding
+    locations: list[str]
+    occurrences: int
+
+
+def group_findings_for_display(findings: list[Finding]) -> list[GroupedFinding]:
+    """Group repeated findings sharing (rule_id, title, evidence) while preserving order."""
+    groups: dict[tuple[str, str, str], GroupedFinding] = {}
+    for finding in findings:
+        location = finding.file_path
+        if finding.line_number:
+            location = f"{finding.file_path}:{finding.line_number}"
+        key = (finding.rule_id, finding.title, finding.evidence)
+        existing = groups.get(key)
+        if existing is None:
+            groups[key] = GroupedFinding(
+                representative=finding,
+                locations=[location],
+                occurrences=1,
+            )
+        else:
+            existing.occurrences += 1
+            if location not in existing.locations:
+                existing.locations.append(location)
+    return list(groups.values())
+
+
+def render_terminal_report(
+    result: ScanResult,
+    console: Console | None = None,
+    *,
+    verbose: bool = False,
+    limit: int | None = None,
+    min_severity: Severity | None = None,
+    summary_only: bool = False,
+) -> None:
     """Render a comprehensive scan report to the Rich terminal."""
     con = console or Console()
 
@@ -79,9 +120,13 @@ def render_terminal_report(result: ScanResult, console: Console | None = None) -
             con.print(f"[dim]Refs inspected:[/dim] [bold cyan]{refs_str}[/bold cyan]")
     elif result.summary.scan_mode == "web":
         scope = result.summary.scan_scope
+        unique_rules = len({f.rule_id for f in result.findings})
+        affected_urls = len({f.file_path for f in result.findings})
         con.print(
             f"[dim]Pages inspected:[/dim] [bold]{scope.get('pages_inspected', result.summary.files_scanned)}[/bold]  "
             f"[dim]Requests made:[/dim] [bold]{scope.get('requests_made', 0)}[/bold]  "
+            f"[dim]Unique rules:[/dim] [bold]{unique_rules}[/bold]  "
+            f"[dim]Affected pages:[/dim] [bold]{affected_urls}[/bold]  "
             f"[dim]TLS inspected:[/dim] [bold cyan]{scope.get('tls_inspected', False)}[/bold cyan]  "
             f"[dim]Duration:[/dim] [bold]{result.summary.duration_seconds}s[/bold]"
         )
@@ -148,11 +193,69 @@ def render_terminal_report(result: ScanResult, console: Console | None = None) -
                 )
             )
     else:
-        con.print(f"[bold]Findings ({len(result.findings)}):[/bold]")
-        con.print()
+        display_findings = result.findings
+        hidden_by_sev = 0
+        if min_severity is not None:
+            display_findings = [f for f in result.findings if f.severity >= min_severity]
+            hidden_by_sev = len(result.findings) - len(display_findings)
 
-        for idx, finding in enumerate(result.findings, start=1):
-            _render_finding_card(con, idx, finding)
+        unique_rules_count = len({f.rule_id for f in display_findings})
+        affected_targets_count = len({f.file_path for f in display_findings})
+
+        if summary_only:
+            con.print(
+                f"[bold]Summary:[/bold] {len(display_findings)} finding(s) across "
+                f"{unique_rules_count} unique rule(s) and {affected_targets_count} target(s)."
+            )
+            if hidden_by_sev > 0 and min_severity is not None:
+                con.print(
+                    f"[dim]Display filtered to >= {min_severity.value} ({hidden_by_sev} lower-severity finding(s) omitted; full results preserved in JSON/SARIF).[/dim]"
+                )
+            con.print()
+            _render_rule_summary_table(con, display_findings)
+            con.print()
+        elif verbose:
+            items = display_findings[:limit] if limit is not None else display_findings
+            con.print(f"[bold]Findings ({len(display_findings)}):[/bold]")
+            if hidden_by_sev > 0 and min_severity is not None:
+                con.print(
+                    f"[dim]Display filtered to >= {min_severity.value} ({hidden_by_sev} lower-severity finding(s) omitted).[/dim]"
+                )
+            con.print()
+            for idx, finding in enumerate(items, start=1):
+                _render_finding_card(con, idx, finding)
+            if limit is not None and len(display_findings) > limit:
+                con.print(
+                    f"[dim]Showing {len(items)} of {len(display_findings)} findings (increase --limit to view more).[/dim]"
+                )
+                con.print()
+        else:
+            grouped = group_findings_for_display(display_findings)
+            shown_groups = grouped[:limit] if limit is not None else grouped
+            if len(grouped) < len(display_findings):
+                con.print(
+                    f"[bold]Findings ({len(display_findings)} total across {unique_rules_count} unique rule(s) and {affected_targets_count} target(s)):[/bold]"
+                )
+            else:
+                con.print(f"[bold]Findings ({len(display_findings)}):[/bold]")
+            if hidden_by_sev > 0 and min_severity is not None:
+                con.print(
+                    f"[dim]Display filtered to >= {min_severity.value} ({hidden_by_sev} lower-severity finding(s) omitted; full results preserved in JSON/SARIF).[/dim]"
+                )
+            con.print()
+            for idx, grp in enumerate(shown_groups, start=1):
+                _render_finding_card(
+                    con,
+                    idx,
+                    grp.representative,
+                    locations=grp.locations,
+                    occurrences=grp.occurrences,
+                )
+            if limit is not None and len(grouped) > limit:
+                con.print(
+                    f"[dim]Showing {len(shown_groups)} of {len(grouped)} finding group(s) (increase --limit or use --verbose to view all).[/dim]"
+                )
+                con.print()
 
     # Summary table
     _render_summary_table(con, result)
@@ -172,8 +275,46 @@ def render_terminal_report(result: ScanResult, console: Console | None = None) -
     con.print()
 
 
-def _render_finding_card(con: Console, index: int, finding: Finding) -> None:
-    """Render an individual finding card structured around beginner-friendly questions."""
+def _render_rule_summary_table(con: Console, findings: list[Finding]) -> None:
+    """Render a compact table grouping findings by rule ID."""
+    table = Table(title="Triggered Rules Summary", show_header=True, header_style="bold")
+    table.add_column("Rule ID", style="bold cyan", no_wrap=True)
+    table.add_column("Severity", no_wrap=True)
+    table.add_column("Count", justify="right")
+    table.add_column("Targets", justify="right")
+    table.add_column("Title")
+
+    by_rule: dict[str, list[Finding]] = {}
+    for f in findings:
+        by_rule.setdefault(f.rule_id, []).append(f)
+
+    sorted_rules = sorted(
+        by_rule.items(),
+        key=lambda kv: (-max(x.severity.rank for x in kv[1]), kv[0]),
+    )
+    for rule_id, rule_findings in sorted_rules:
+        rep = rule_findings[0]
+        sev_style = SEVERITY_STYLES.get(rep.severity, "white")
+        target_count = len({x.file_path for x in rule_findings})
+        table.add_row(
+            rule_id,
+            f"[{sev_style}]{rep.severity.value}[/{sev_style}]",
+            str(len(rule_findings)),
+            str(target_count),
+            rep.title,
+        )
+    con.print(table)
+
+
+def _render_finding_card(
+    con: Console,
+    index: int,
+    finding: Finding,
+    *,
+    locations: list[str] | None = None,
+    occurrences: int = 1,
+) -> None:
+    """Render an individual or grouped finding card structured around developer questions."""
     sev_style = SEVERITY_STYLES.get(finding.severity, "bold white")
 
     # Header with Severity, Category, and Rule ID
@@ -185,16 +326,29 @@ def _render_finding_card(con: Console, index: int, finding: Finding) -> None:
         title_text.append(f" [{finding.category.value}] ", style="bold white")
     title_text.append(f"{finding.title} ", style="bold white")
     title_text.append(f"({finding.rule_id})", style="dim")
+    if occurrences > 1:
+        title_text.append(f" [x{occurrences} occurrences]", style="bold yellow")
 
-    location = finding.file_path
-    if finding.line_number:
-        location = f"{finding.file_path}:{finding.line_number}"
+    default_loc = (
+        f"{finding.file_path}:{finding.line_number}" if finding.line_number else finding.file_path
+    )
+    all_locs = locations or [default_loc]
 
     body_text = Text()
 
     # 1. Where
-    body_text.append("Where: ", style="bold cyan")
-    body_text.append(f"{location}\n", style="yellow")
+    if len(all_locs) == 1:
+        body_text.append("Where: ", style="bold cyan")
+        body_text.append(f"{all_locs[0]}\n", style="yellow")
+    else:
+        body_text.append(f"Affected ({len(all_locs)} locations):\n", style="bold cyan")
+        for loc in all_locs[:5]:
+            body_text.append(f"  • {loc}\n", style="yellow")
+        if len(all_locs) > 5:
+            body_text.append(
+                f"  ... and {len(all_locs) - 5} more (re-run with --verbose to list all)\n",
+                style="dim",
+            )
     if finding.classification:
         body_text.append("Class: ", style="bold cyan")
         body_text.append(f"{finding.classification}\n", style="magenta")
