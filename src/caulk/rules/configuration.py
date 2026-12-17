@@ -146,6 +146,7 @@ class DebugModeRule(Rule):
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
                 and node.func.attr == "run"
+                and not (isinstance(node.func.value, ast.Name) and node.func.value.id == "asyncio")
                 and any(
                     kw.arg == "debug"
                     and isinstance(kw.value, ast.Constant)
@@ -347,7 +348,7 @@ class DockerfileSecretExposureRule(Rule):
     _SENSITIVE_TARGETS = re.compile(
         r"""^\s*(?:COPY|ADD)\s+(?:[^\r\n]*?[\s/])?(?:"""
         r"""(?:id_rsa|id_ecdsa|id_ed25519)(?=$|[\s/])|"""
-        r"""\.env(?!\.(?:example|sample|template|test)(?=$|[\s/]))(?:\.[a-z0-9_-]+)*(?=$|[\s/])|"""
+        r"""(?:[a-z0-9_-]+)?\.env(?!\.(?:example|sample|template|test)(?=$|[\s/]))(?:\.[a-z0-9_-]+)*(?=$|[\s/])|"""
         r"""(?:service-account[^\s/]*\.json|credentials\.json)(?=$|[\s/])"""
         r""")""",
         re.IGNORECASE,

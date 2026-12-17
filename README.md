@@ -211,7 +211,7 @@ jobs:
           python-version: "3.12"
 ```
 
-When setting `scan-history: true`, configure `actions/checkout` with `fetch-depth: 0` so Git history is complete; shallow checkouts fail closed with exit code `3`.
+When setting `scan-history: true`, configure `actions/checkout` with `fetch-depth: 0` so Git history is complete; shallow checkouts fail closed with exit code `3`. On `pull_request` workflows, also set `fetch-depth: 0` (or fetch the base branch) so Caulk can read the base branch's `.caulk.toml` and detect inline `# caulk: ignore` comments added in the PR; if the base branch cannot be read, Caulk warns and falls back to `--no-config` and `--no-inline-suppressions`.
 
 | Input | Default | Allowed Values | Output | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -220,6 +220,7 @@ When setting `scan-history: true`, configure `actions/checkout` with `fetch-dept
 | `check-vulns` | `false` | `true`, `false` | `report-path` | Path to generated JSON report |
 | `scan-history` | `false` | `true`, `false` | | |
 | `python-version` | `3.12` | `3.11`, `3.12`, `3.13` | | |
+| `config` | `""` | External `.caulk.toml` path | | Trusted config outside PR checkout |
 
 ---
 

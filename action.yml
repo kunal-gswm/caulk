@@ -27,7 +27,7 @@ inputs:
     required: false
     default: '3.12'
   config:
-    description: 'Path to trusted .caulk.toml configuration file (never auto-loads PR head .caulk.toml)'
+    description: 'Path to trusted .caulk.toml configuration file outside the PR checkout (on PRs, requires fetch-depth: 0 to read base-branch .caulk.toml when omitted)'
     required: false
     default: ''
 

@@ -16,6 +16,7 @@ from pathlib import Path
 from caulk import __version__
 from caulk.config import CaulkConfig
 from caulk.discovery import discover_project
+from caulk.git_exec import run_git
 from caulk.models import Confidence, Finding, FindingCategory, ScanResult, ScanSummary, Severity
 from caulk.redaction import sanitize_evidence
 from caulk.rules.advisories import OSVAdvisoryProvider
@@ -48,19 +49,79 @@ def _extract_ignored_ids(match: re.Match[str]) -> set[str]:
     return {tok.strip().upper() for tok in raw_ids.replace(",", " ").split() if tok.strip()}
 
 
-def _is_inline_suppressed(
+_HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def _collect_pr_added_lines(target_path: Path, base_ref: str) -> dict[str, set[int]] | None:
+    """Return a map of normalized relative path -> added line numbers since base_ref.
+
+    Returns None if base_ref cannot be resolved or diffed (fail-closed signal).
+    """
+    candidates = [base_ref] if base_ref.startswith("origin/") else [f"origin/{base_ref}", base_ref]
+    resolved_ref: str | None = None
+    for ref in candidates:
+        try:
+            check = run_git(target_path, ["rev-parse", "--verify", ref], timeout=5)
+        except OSError:
+            return None
+        if check.returncode == 0:
+            resolved_ref = ref
+            break
+    if resolved_ref is None:
+        return None
+
+    diff_res = None
+    for rev_range in (f"{resolved_ref}...HEAD", f"{resolved_ref}..HEAD"):
+        try:
+            res = run_git(
+                target_path,
+                ["diff", "-U0", "--relative", "--no-renames", rev_range],
+                timeout=15,
+            )
+        except OSError:
+            return None
+        if res.returncode == 0:
+            diff_res = res
+            break
+    if diff_res is None:
+        return None
+
+    added_lines: dict[str, set[int]] = {}
+    current_file: str | None = None
+    for raw_line in diff_res.stdout.splitlines():
+        if raw_line.startswith("+++ "):
+            path_part = raw_line[4:].strip()
+            if path_part == "/dev/null":
+                current_file = None
+            else:
+                if path_part.startswith("b/"):
+                    path_part = path_part[2:]
+                current_file = path_part.replace("\\", "/")
+            continue
+        if current_file is None:
+            continue
+        hunk_match = _HUNK_HEADER_RE.match(raw_line)
+        if hunk_match:
+            start = int(hunk_match.group(1))
+            count = int(hunk_match.group(2)) if hunk_match.group(2) is not None else 1
+            if count > 0:
+                added_lines.setdefault(current_file, set()).update(range(start, start + count))
+    return added_lines
+
+
+def _find_inline_suppression_line(
     finding: Finding,
     context: ScanContext,
     python_comments_cache: dict[Path, dict[int, list[str]]],
-) -> bool:
-    """Check if a finding is explicitly suppressed via `# caulk: ignore <RULE_ID>`."""
+) -> int | None:
+    """Return the 1-based line number suppressing a finding, or None if not suppressed."""
     if finding.line_number is None or finding.line_number < 1:
-        return False
+        return None
     target_file = next(
         (f for f in context.inventory.files if f.rel_path == finding.file_path), None
     )
     if target_file is None:
-        return False
+        return None
 
     if target_file.rel_path.lower().endswith(".py"):
         if target_file.path not in python_comments_cache:
@@ -79,18 +140,29 @@ def _is_inline_suppressed(
             if match:
                 ignored_ids = _extract_ignored_ids(match)
                 if finding.rule_id.upper() in ignored_ids or "ALL" in ignored_ids:
-                    return True
-        return False
+                    return finding.line_number
+        return None
 
     lines = context.get_lines(target_file)
     if finding.line_number > len(lines):
-        return False
+        return None
     line_text = lines[finding.line_number - 1]
     match = _INLINE_IGNORE_RE.search(line_text)
     if not match:
-        return False
+        return None
     ignored_ids = _extract_ignored_ids(match)
-    return finding.rule_id.upper() in ignored_ids or "ALL" in ignored_ids
+    if finding.rule_id.upper() in ignored_ids or "ALL" in ignored_ids:
+        return finding.line_number
+    return None
+
+
+def _is_inline_suppressed(
+    finding: Finding,
+    context: ScanContext,
+    python_comments_cache: dict[Path, dict[int, list[str]]],
+) -> bool:
+    """Check if a finding is explicitly suppressed via `# caulk: ignore <RULE_ID>`."""
+    return _find_inline_suppression_line(finding, context, python_comments_cache) is not None
 
 
 class CaulkScanner:
@@ -101,11 +173,15 @@ class CaulkScanner:
         config: CaulkConfig | None = None,
         categories: Iterable[FindingCategory] | None = None,
         check_vulns: bool | None = None,
+        pr_base_ref: str | None = None,
+        no_inline_suppressions: bool = False,
     ) -> None:
         self.config = config or CaulkConfig()
         if check_vulns is not None:
             self.config.enable_advisories = check_vulns
         self.categories = categories
+        self.pr_base_ref = pr_base_ref
+        self.no_inline_suppressions = no_inline_suppressions
 
     def scan(self, target_path: Path | str) -> ScanResult:
         """Execute a full deterministic scan on the target path."""
@@ -170,11 +246,25 @@ class CaulkScanner:
 
         # 7. Filter inline-suppressed findings before releasing caches
         python_comments_cache: dict[Path, dict[int, list[str]]] = {}
+        pr_added_lines: dict[str, set[int]] | None = None
+        disallow_all_suppressions = self.no_inline_suppressions
+        if not disallow_all_suppressions and self.pr_base_ref is not None:
+            pr_added_lines = _collect_pr_added_lines(Path(target_path).resolve(), self.pr_base_ref)
+            if pr_added_lines is None:
+                disallow_all_suppressions = True
+
         active_raw_findings: list[Finding] = []
         inline_suppressions = 0
         for f in raw_findings:
-            if _is_inline_suppressed(f, context, python_comments_cache):
-                inline_suppressions += 1
+            supp_line = _find_inline_suppression_line(f, context, python_comments_cache)
+            if supp_line is not None:
+                if disallow_all_suppressions or (
+                    pr_added_lines is not None
+                    and supp_line in pr_added_lines.get(f.file_path.replace("\\", "/"), ())
+                ):
+                    active_raw_findings.append(f)
+                else:
+                    inline_suppressions += 1
             else:
                 active_raw_findings.append(f)
         context.clear_caches()
