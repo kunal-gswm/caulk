@@ -611,34 +611,42 @@ class HardcodedCredentialAssignmentRule(Rule):
         findings: list[Finding] = []
         lines = context.get_lines(file)
         flagged_lines: set[int] = set()
+        annotation_const_positions: set[tuple[int, int]] = set()
 
         if ext == ".py":
             tree = context.get_ast(file)
             if tree is not None:
                 for node in ast.walk(tree):
-                    if (
-                        isinstance(node, ast.AnnAssign)
-                        and isinstance(node.target, ast.Name)
-                        and isinstance(node.value, ast.Constant)
-                        and isinstance(node.value.value, str)
-                        and len(node.value.value) >= 12
-                    ):
-                        var_name = node.target.id
-                        value = node.value.value
-                        if is_sensitive_credential_name(var_name) and self._is_plausible_secret(
-                            value
+                    if isinstance(node, ast.AnnAssign):
+                        for sub in ast.walk(node.annotation):
+                            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                                annotation_const_positions.add((sub.lineno, sub.col_offset))
+                        if (
+                            isinstance(node.target, ast.Name)
+                            and isinstance(node.value, ast.Constant)
+                            and isinstance(node.value.value, str)
+                            and len(node.value.value) >= 12
                         ):
-                            ln = node.lineno
-                            if ln not in flagged_lines and 1 <= ln <= len(lines):
-                                flagged_lines.add(ln)
-                                masked_line = redact_line(lines[ln - 1].strip())
-                                findings.append(
-                                    self.create_finding(
-                                        file_path=file.rel_path,
-                                        line_number=ln,
-                                        evidence=f"Credential assignment '{var_name}': {masked_line}",
+                            var_name = node.target.id
+                            value = node.value.value
+                            if is_sensitive_credential_name(var_name) and self._is_plausible_secret(
+                                value
+                            ):
+                                ln = node.lineno
+                                if ln not in flagged_lines and 1 <= ln <= len(lines):
+                                    flagged_lines.add(ln)
+                                    masked_line = redact_line(lines[ln - 1].strip())
+                                    findings.append(
+                                        self.create_finding(
+                                            file_path=file.rel_path,
+                                            line_number=ln,
+                                            evidence=f"Credential assignment '{var_name}': {masked_line}",
+                                        )
                                     )
-                                )
+                    elif isinstance(node, ast.arg) and node.annotation is not None:
+                        for sub in ast.walk(node.annotation):
+                            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                                annotation_const_positions.add((sub.lineno, sub.col_offset))
 
         for line_num, line in enumerate(lines, start=1):
             if line_num in flagged_lines:
@@ -649,6 +657,10 @@ class HardcodedCredentialAssignmentRule(Rule):
 
             matched = False
             for match in self._QUOTED_PATTERN.finditer(line):
+                if annotation_const_positions:
+                    col_byte = len(line[: match.start(3)].encode("utf-8"))
+                    if (line_num, col_byte) in annotation_const_positions:
+                        continue
                 var_name = match.group(2)
                 value = match.group(4)
                 if not is_sensitive_credential_name(var_name):
