@@ -200,6 +200,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Run Caulk Security Checker
         uses: kunal-gswm/caulk@v0.5.0
