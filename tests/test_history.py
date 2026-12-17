@@ -40,7 +40,7 @@ from caulk.models import FindingStatus
 
 # Helper functions to build synthetic secrets dynamically without raw literals
 def synthetic_aws_key() -> str:
-    return "AKIA" + "IOSFODNN7EXAMPLE"
+    return "AKIA" + "FAKEKEY987654321"
 
 
 def synthetic_github_token() -> str:
@@ -533,7 +533,7 @@ def test_scenario_secret_redaction(tmp_path: Path, cli_runner: CliRunner):
     assert res_text.exit_code == EXIT_FINDINGS_BREACH_THRESHOLD
     # Verify raw secret is NEVER in output
     assert raw_aws not in res_text.output
-    assert "AKIA************MPLE" in res_text.output
+    assert "AKIA************4321" in res_text.output
 
     # Run CLI in JSON mode
     json_path = repo / "report.json"
@@ -548,7 +548,7 @@ def test_scenario_secret_redaction(tmp_path: Path, cli_runner: CliRunner):
     assert len(parsed["findings"]) == 1
     evidence = parsed["findings"][0]["evidence"]
     assert raw_aws not in evidence
-    assert "AKIA************MPLE" in evidence
+    assert "AKIA************4321" in evidence
 
 
 def test_cli_exit_codes_and_options(tmp_path: Path, cli_runner: CliRunner):

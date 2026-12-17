@@ -119,7 +119,7 @@ def test_requests_logo_ai_recognized_as_binary(tmp_path: Path) -> None:
 
     (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
     ai_file = tmp_path / "requests-logo.ai"
-    ai_file.write_bytes(header + b"0" * 2_200_000)
+    ai_file.write_bytes(header + b"0" * 5_300_000)
 
     inv = discover_project(tmp_path)
     skipped = {s.rel_path: s.reason for s in inv.skipped}
@@ -154,7 +154,7 @@ def test_secrets_in_binary_named_and_pdf_prefixed_files_within_limit(tmp_path: P
 def test_oversized_non_binary_file_marks_scan_incomplete(tmp_path: Path) -> None:
     """Oversized text files without NUL bytes or %PDF-/%!PS-Adobe- mark scan incomplete."""
     (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
-    (tmp_path / "huge.txt").write_bytes(b"A" * 2_200_000)
+    (tmp_path / "huge.txt").write_bytes(b"A" * 5_300_000)
 
     res = CaulkScanner().scan(tmp_path)
     assert res.summary.is_complete is False
