@@ -239,7 +239,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/threat-model.md](docs
 
 ## 10. Testing & Verification
 
-The repository test suite currently includes **322 tests** (`88%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
+The repository test suite currently includes **336 tests** (`88%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
 
 ```bash
 uv run pytest --cov=caulk --cov-report=term-missing
@@ -258,6 +258,7 @@ uv run mypy src
 - **Web crawling:** Unauthenticated, read-only, same-origin, and bounded by `--max-pages` / `--max-depth`.
 - **Log analysis:** Pattern-based suspicious indicators only; log lines alone cannot confirm whether an attack succeeded.
 - **False positives & negatives:** Deterministic rules favor low noise over exhaustive heuristics and can miss obfuscated patterns. See [docs/detection-coverage.md](docs/detection-coverage.md).
+- **Oversized `%PDF-` / `%!PS-Adobe-` files:** A file larger than the `2 MB` size limit that begins with `%PDF-` or `%!PS-Adobe-` is skipped as binary without marking the scan incomplete, so padding a file past `2 MB` behind those headers could hide content from working-tree scans.
 
 ---
 

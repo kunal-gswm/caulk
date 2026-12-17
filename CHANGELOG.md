@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.0] - Unreleased
+
+### Breaking & Behavioral Changes
+- **PR Trusted Configuration:** Pull-request Action runs (`pull_request` / `pull_request_target` or `GITHUB_BASE_REF`) no longer auto-load `.caulk.toml` from the PR head for either `scan` or `scan-history`. Caulk uses an explicit external `config` input (rejecting any path inside the PR checkout after resolving symlinks), falls back to the base branch's `.caulk.toml`, or falls back to `--no-config` (built-in defaults).
+- **PR-Added Inline Suppressions Ignored:** Inline `# caulk: ignore <RULE_ID>` comments added in a PR diff no longer suppress findings (`--pr-base-ref` / `--no-inline-suppressions`). Existing suppressions on the base branch remain honoured.
+- **PR Checkout `fetch-depth: 0` Requirement:** Pull-request workflows should fetch the base branch (`fetch-depth: 0`) so Caulk can read the base branch's `.caulk.toml` and diff PR-added suppressions. When the base branch cannot be read, Caulk emits a warning and falls back to `--no-config` and `--no-inline-suppressions`.
+- **Fail-Closed Traversal & Zero-File Scans:** Symlinks escaping or unresolvable outside the repository root (`symlink_outside_root`, `unresolvable_symlink`, `symlink_escape`), `exceeded_max_depth_*` skips, and scans leaving zero files after exclusions now mark the scan incomplete (`is_complete = false`, exit code `3`).
+- **Report Transparency:** Terminal, JSON, and SARIF outputs now record active excludes, disabled rules, and inline suppression counts (`history scan` also honors `--no-config`).
+
+### Fixed & Changed
+- **Discovery & Binary Detection:** `CaulkConfig()` now defaults `exclude_patterns` to `DEFAULT_EXCLUDED_PATTERNS`. Files within `max_file_size_bytes` are checked by NUL-byte detection only (never skipped by extension or header); oversized files (`> max_file_size_bytes`) starting with `%PDF-` or `%!PS-Adobe-` skip as `binary_file`, while all other oversized non-binary files mark the scan incomplete.
+- **`CFG001` & `CFG004` Precision:** `CFG001` parses Python files via AST to ignore `DEBUG = True` in docstrings and ignores `asyncio.run(..., debug=True)`. `CFG004` detects leading-dot and prefixed `.env` targets (`COPY .env ...`, `ADD ./.env .`, `COPY prod.env .`, `COPY my.app.env .`) while allowing `.env.example` and `id_rsa.pub`.
+- **Test Fixture Calibration:** Findings under test/fixture paths have `confidence` (and `CFG*` `severity`) lowered to `LOW` without excluding `tests/` from secret scanning.
+
+---
+
 ## [0.5.0] - 2026-12-16
 
 ### Added
