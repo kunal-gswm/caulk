@@ -1611,8 +1611,10 @@ class PythonASTSecurityAnalyzer:
         if call_key in self._seen_sql_calls:
             if expr_tainted and call_key in self._sql_finding_by_key:
                 existing = self._sql_finding_by_key[call_key]
-                if existing.confidence != Confidence.HIGH:
-                    upgraded = dataclasses.replace(existing, confidence=Confidence.HIGH)
+                if existing.confidence != Confidence.HIGH or existing.severity != Severity.HIGH:
+                    upgraded = dataclasses.replace(
+                        existing, severity=Severity.HIGH, confidence=Confidence.HIGH
+                    )
                     self._sql_finding_by_key[call_key] = upgraded
                     for idx, item in enumerate(self.sql_findings):
                         if item is existing:
@@ -1634,7 +1636,7 @@ class PythonASTSecurityAnalyzer:
             description=(
                 "Unsanitized dynamic value formatted into SQL query string and executed by database driver."
             ),
-            severity=Severity.HIGH,
+            severity=Severity.HIGH if expr_tainted else Severity.MEDIUM,
             confidence=Confidence.HIGH if expr_tainted else Confidence.MEDIUM,
             category=FindingCategory.SAST,
             file_path=self.file.rel_path,
