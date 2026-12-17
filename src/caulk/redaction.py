@@ -17,20 +17,54 @@ _PRIVATE_KEY_BLOCK_RE = re.compile(
     re.DOTALL | re.IGNORECASE,
 )
 
-_SENSITIVE_KEY_SUFFIXES = (
-    r"(?:[A-Za-z0-9]+_)*(?:"
-    r"password|passwd|api_key|apiKey|secret_key|secretKey|auth_token|authToken|"
-    r"access_token|accessToken|private_key|privateKey|client_secret|clientSecret|"
-    r"jwt_secret|jwtSecret|secret_access_key|secretAccessKey|secret|token|credential"
-    r")"
+_CAMEL_SPLIT_1_RE = re.compile(r"([a-z0-9])([A-Z])")
+_CAMEL_SPLIT_2_RE = re.compile(r"([A-Z]+)([A-Z][a-z])")
+
+_CREDENTIAL_TWO_TOKEN_SUFFIXES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("api", "key"),
+        ("secret", "key"),
+        ("client", "secret"),
+        ("auth", "token"),
+        ("private", "key"),
+        ("access", "token"),
+        ("jwt", "secret"),
+        ("access", "key"),
+    }
 )
+
+
+def normalize_credential_tokens(identifier: str) -> tuple[str, ...]:
+    """Split snake_case and camelCase/PascalCase identifiers into lowercase tokens."""
+    step1 = _CAMEL_SPLIT_1_RE.sub(r"\1_\2", identifier)
+    step2 = _CAMEL_SPLIT_2_RE.sub(r"\1_\2", step1)
+    return tuple(tok for tok in step2.lower().split("_") if tok)
+
+
+def is_sensitive_credential_name(identifier: str, *, include_generic: bool = False) -> bool:
+    """Return True if identifier normalizes to a known credential/secret variable name."""
+    tokens = normalize_credential_tokens(identifier)
+    if not tokens:
+        return False
+    last = tokens[-1]
+    if last in ("password", "passwd"):
+        return True
+    if include_generic and last in ("secret", "token", "credential"):
+        return True
+    if len(tokens) >= 2:
+        pair = (tokens[-2], tokens[-1])
+        if pair == ("access", "key"):
+            return len(tokens) >= 3 and tokens[-3] in ("secret", "private", "aws")
+        if pair in _CREDENTIAL_TWO_TOKEN_SUFFIXES:
+            return True
+    return False
+
+
 _QUOTED_ASSIGN_RE = re.compile(
-    rf"(?:^|(?<=[^A-Za-z0-9_]))([\"']?)({_SENSITIVE_KEY_SUFFIXES})\1(\s*[:=]\s*)([\"'])([^\"'\r\n]{{6,}})\4",
-    re.IGNORECASE,
+    r"""(?:^|(?<=[^A-Za-z0-9_]))(["']?)([A-Za-z_][A-Za-z0-9_]*)\1(\s*[:=]\s*)(["'])([^"'\r\n]{6,})\4""",
 )
 _UNQUOTED_ASSIGN_RE = re.compile(
-    rf"(?:^|(?<=[\s{{,;]))({_SENSITIVE_KEY_SUFFIXES})(\s*[:=]\s*)([^\s\"'#,\}}]+)(?!\s*[:=])",
-    re.IGNORECASE,
+    r"""(?:^|(?<=[\s{,;]))([A-Za-z_][A-Za-z0-9_]*)(\s*[:=]\s*)([^\s"'#,}]+)(?!\s*[:=])""",
 )
 _UNQUOTED_SKIP_VALUES = {"null", "none", "true", "false", "undefined", "[redacted]", "[empty]"}
 
@@ -151,6 +185,8 @@ def redact_line(line: str) -> str:
             m.group(4),
             m.group(5),
         )
+        if not is_sensitive_credential_name(key, include_generic=True):
+            return m.group(0)
         if val.startswith(("${", "{{", "<")) or val.lower() in _UNQUOTED_SKIP_VALUES:
             return m.group(0)
         if "[REDACTED" in val or "****" in val:
@@ -163,6 +199,8 @@ def redact_line(line: str) -> str:
     # 8. Unquoted credential assignments in .env / YAML / config
     def _mask_unquoted(m: re.Match[str]) -> str:
         key, sep, val = m.group(1), m.group(2), m.group(3)
+        if not is_sensitive_credential_name(key, include_generic=True):
+            return m.group(0)
         if len(val) < 6 or val.startswith(("$", "{{", "<")) or val.lower() in _UNQUOTED_SKIP_VALUES:
             return m.group(0)
         # Skip already-masked values

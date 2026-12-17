@@ -11,8 +11,14 @@ import subprocess
 from pathlib import Path
 
 from caulk.discovery import DiscoveredFile
+from caulk.git_exec import run_git
 from caulk.models import Confidence, Finding, FindingCategory, Severity
-from caulk.redaction import mask_secret, redact_connection_string, redact_line
+from caulk.redaction import (
+    is_sensitive_credential_name,
+    mask_secret,
+    redact_connection_string,
+    redact_line,
+)
 from caulk.rules.base import Rule, ScanContext
 
 # Exact values that represent dummy placeholders
@@ -459,20 +465,11 @@ class HardcodedCredentialAssignmentRule(Rule):
         "https://cwe.mitre.org/data/definitions/798.html",
     ]
 
-    _KEY_NAME_PATTERN = (
-        r"(?:[A-Za-z0-9]+_)*(?:"
-        r"api_key|apiKey|secret_key|secretKey|client_secret|clientSecret|"
-        r"auth_token|authToken|private_key|privateKey|access_token|accessToken|"
-        r"password|passwd|jwt_secret|jwtSecret|secret_access_key|secretAccessKey"
-        r")"
-    )
     _QUOTED_PATTERN = re.compile(
-        rf"""(?:^|(?<=[^A-Za-z0-9_]))(["']?)({_KEY_NAME_PATTERN})\1\s*[:=]\s*(["'])([^"'\r\n]{{12,}})\3""",
-        re.IGNORECASE,
+        r"""(?:^|(?<=[^A-Za-z0-9_]))(["']?)([A-Za-z_][A-Za-z0-9_]*)\1\s*[:=]\s*(["'])([^"'\r\n]{12,})\3""",
     )
     _UNQUOTED_PATTERN = re.compile(
-        rf"""(?:^|(?<=[^A-Za-z0-9_]))({_KEY_NAME_PATTERN})\s*[:=]\s*([^\s'"#,\}}]+)(?:\s*(?:#.*)?)$""",
-        re.IGNORECASE,
+        r"""(?:^|(?<=[\s{,;]))([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*([^\s'"#,}]+)(?:\s*(?:#.*)?)$""",
     )
     _CONFIG_UNQUOTED_EXTS = {
         ".yaml",
@@ -540,6 +537,8 @@ class HardcodedCredentialAssignmentRule(Rule):
             for match in self._QUOTED_PATTERN.finditer(line):
                 var_name = match.group(2)
                 value = match.group(4)
+                if not is_sensitive_credential_name(var_name):
+                    continue
                 if not self._is_plausible_secret(value):
                     continue
                 matched = True
@@ -557,7 +556,7 @@ class HardcodedCredentialAssignmentRule(Rule):
                 if match_unquoted:
                     var_name = match_unquoted.group(1)
                     value = match_unquoted.group(2)
-                    if self._is_plausible_secret(value):
+                    if is_sensitive_credential_name(var_name) and self._is_plausible_secret(value):
                         masked_line = redact_line(stripped)
                         findings.append(
                             self.create_finding(
@@ -623,39 +622,16 @@ class SensitiveEnvFileRule(Rule):
             return context._repo_git_env_state
 
         try:
-            inside = subprocess.run(
-                ["git", "-C", str(root_path), "rev-parse", "--is-inside-work-tree"],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
+            inside = run_git(root_path, ["rev-parse", "--is-inside-work-tree"], timeout=5)
             if inside.returncode != 0 or inside.stdout.strip().lower() != "true":
                 state: tuple[bool, set[str], set[str]] = (False, set(), set())
                 context._repo_git_env_state = state
                 return state
 
-            tracked_res = subprocess.run(
-                ["git", "-C", str(root_path), "ls-files", "-z"],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            ignored_res = subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(root_path),
-                    "ls-files",
-                    "--others",
-                    "--ignored",
-                    "--exclude-standard",
-                    "-z",
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
+            tracked_res = run_git(root_path, ["ls-files", "-z"], timeout=5)
+            ignored_res = run_git(
+                root_path,
+                ["ls-files", "--others", "--ignored", "--exclude-standard", "-z"],
                 timeout=5,
             )
             if tracked_res.returncode != 0 or ignored_res.returncode != 0:

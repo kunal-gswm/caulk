@@ -15,6 +15,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import IO
 
+from caulk.git_exec import popen_git, run_git
 from caulk.redaction import sanitize_evidence
 
 
@@ -114,12 +115,7 @@ def is_git_repo(path: Path | str) -> bool:
     if (target / ".git").exists():
         return True
     try:
-        res = subprocess.run(
-            ["git", "-C", str(target), "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        res = run_git(target, ["rev-parse", "--show-toplevel"])
         if res.returncode == 0:
             toplevel = Path(res.stdout.strip()).resolve()
             return target == toplevel
@@ -141,12 +137,7 @@ def is_shallow_repo(path: Path | str) -> bool:
     if not is_git_repo(target):
         raise GitCommandError(f"Target path is not a valid Git repository: {target}")
     try:
-        res = subprocess.run(
-            ["git", "-C", str(target), "rev-parse", "--is-shallow-repository"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        res = run_git(target, ["rev-parse", "--is-shallow-repository"])
     except Exception as err:
         raise GitCommandError(f"Failed to check if repository is shallow: {err}") from err
 
@@ -176,19 +167,14 @@ def get_local_refs(path: Path | str) -> list[str]:
     target = Path(path).resolve()
     refs: list[str] = []
     try:
-        res = subprocess.run(
+        res = run_git(
+            target,
             [
-                "git",
-                "-C",
-                str(target),
                 "for-each-ref",
                 "--format=%(refname)",
                 "refs/heads",
                 "refs/tags",
             ],
-            capture_output=True,
-            text=True,
-            check=False,
         )
         if res.returncode != 0:
             err = res.stderr.strip()
@@ -206,12 +192,7 @@ def get_local_refs(path: Path | str) -> list[str]:
     except Exception as err:
         raise GitCommandError(f"Failed to query local refs: {err}") from err
 
-    head_res = subprocess.run(
-        ["git", "-C", str(target), "rev-parse", "--verify", "--quiet", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    head_res = run_git(target, ["rev-parse", "--verify", "--quiet", "HEAD"])
     if head_res.returncode == 0 and "HEAD" not in refs:
         refs.append("HEAD")
 
@@ -258,12 +239,11 @@ def stream_git_log(
         except ValueError as err:
             raise GitError(str(err)) from err
 
-    cmd: list[str] = [
-        "git",
-        "-C",
-        str(target),
+    log_args: list[str] = [
         "log",
         "-c",
+        "--no-ext-diff",
+        "--no-textconv",
         "--raw",
         "--no-renames",
         "--root",
@@ -272,22 +252,23 @@ def stream_git_log(
     ]
 
     if max_depth is not None and max_depth > 0:
-        cmd.extend(["-n", str(max_depth)])
+        log_args.extend(["-n", str(max_depth)])
 
     if since:
-        cmd.append(f"--since={since}")
+        log_args.append(f"--since={since}")
 
     if ref:
-        cmd.append(ref)
+        log_args.append(ref)
     else:
         local_refs = get_local_refs(target)
         if not local_refs:
             return
-        cmd.extend(["--branches", "--tags", "HEAD"])
+        log_args.extend(["--branches", "--tags", "HEAD"])
 
     try:
-        proc = subprocess.Popen(
-            cmd,
+        proc = popen_git(
+            target,
+            log_args,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -451,9 +432,9 @@ class GitBlobReader:
         """Start the persistent `git cat-file --batch` process."""
         if self._proc is not None:
             return
-        cmd = ["git", "-C", str(self.repo_path), "cat-file", "--batch"]
-        self._proc = subprocess.Popen(
-            cmd,
+        self._proc = popen_git(
+            self.repo_path,
+            ["cat-file", "--batch"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

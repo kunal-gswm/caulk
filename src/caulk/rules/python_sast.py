@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import re
+from collections.abc import Callable
 
 from caulk.discovery import DiscoveredFile
 from caulk.models import Confidence, Finding, FindingCategory, Severity, compute_fingerprint
@@ -54,6 +55,8 @@ STRONG_DB_RECEIVERS: set[str] = {
     "connection",
     "db",
     "database",
+    "session",
+    "objects",
 }
 
 DB_RECEIVER_SUBSTRINGS: set[str] = {
@@ -279,11 +282,27 @@ def _extract_framework_tainted_params(
     return tainted
 
 
+_SAFE_PRIMITIVE_CASTS = frozenset({"int", "float", "bool", "len"})
+
+
+def _is_safe_primitive_cast(node: ast.AST | None) -> bool:
+    """Return True if node is a primitive numeric/boolean/length conversion call."""
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in _SAFE_PRIMITIVE_CASTS
+    )
+
+
 def _references_any_var(node: ast.AST | None, var_names: set[str]) -> bool:
-    """Return True if an expression references any variable in var_names."""
+    """Return True if an expression references any variable in var_names outside safe primitive casts."""
     if node is None or not var_names:
         return False
-    return any(isinstance(child, ast.Name) and child.id in var_names for child in ast.walk(node))
+    if _is_safe_primitive_cast(node):
+        return False
+    if isinstance(node, ast.Name):
+        return node.id in var_names
+    return any(_references_any_var(child, var_names) for child in ast.iter_child_nodes(node))
 
 
 def _is_dynamic_sql_param_expr(
@@ -384,9 +403,13 @@ def is_expr_tainted(
     request_names: set[str],
     argv_names: set[str],
     module_aliases: dict[str, str],
+    helper_call_tainted: Callable[[ast.Call], bool] | None = None,
 ) -> bool:
     """Recursively check whether an expression evaluates to or contains tainted data."""
     if expr is None:
+        return False
+
+    if _is_safe_primitive_cast(expr):
         return False
 
     # Check direct taint sources
@@ -427,35 +450,82 @@ def is_expr_tainted(
     # f-string: ast.JoinedStr
     if isinstance(expr, ast.JoinedStr):
         return any(
-            is_expr_tainted(val, tainted_vars, request_names, argv_names, module_aliases)
+            is_expr_tainted(
+                val, tainted_vars, request_names, argv_names, module_aliases, helper_call_tainted
+            )
             for val in expr.values
         )
 
     # Formatted value within f-string
     if isinstance(expr, ast.FormattedValue):
-        return is_expr_tainted(expr.value, tainted_vars, request_names, argv_names, module_aliases)
+        return is_expr_tainted(
+            expr.value,
+            tainted_vars,
+            request_names,
+            argv_names,
+            module_aliases,
+            helper_call_tainted,
+        )
 
     # Binary operations: string concatenation (+) or % string formatting
     if isinstance(expr, ast.BinOp):
         if isinstance(expr.op, ast.Add):
             return is_expr_tainted(
-                expr.left, tainted_vars, request_names, argv_names, module_aliases
+                expr.left,
+                tainted_vars,
+                request_names,
+                argv_names,
+                module_aliases,
+                helper_call_tainted,
             ) or is_expr_tainted(
-                expr.right, tainted_vars, request_names, argv_names, module_aliases
+                expr.right,
+                tainted_vars,
+                request_names,
+                argv_names,
+                module_aliases,
+                helper_call_tainted,
             )
         if isinstance(expr.op, ast.Mod):
-            if is_expr_tainted(expr.left, tainted_vars, request_names, argv_names, module_aliases):
+            if is_expr_tainted(
+                expr.left,
+                tainted_vars,
+                request_names,
+                argv_names,
+                module_aliases,
+                helper_call_tainted,
+            ):
                 return True
-            if is_expr_tainted(expr.right, tainted_vars, request_names, argv_names, module_aliases):
+            if is_expr_tainted(
+                expr.right,
+                tainted_vars,
+                request_names,
+                argv_names,
+                module_aliases,
+                helper_call_tainted,
+            ):
                 return True
             if isinstance(expr.right, (ast.Tuple, ast.List)):
                 return any(
-                    is_expr_tainted(elt, tainted_vars, request_names, argv_names, module_aliases)
+                    is_expr_tainted(
+                        elt,
+                        tainted_vars,
+                        request_names,
+                        argv_names,
+                        module_aliases,
+                        helper_call_tainted,
+                    )
                     for elt in expr.right.elts
                 )
             if isinstance(expr.right, ast.Dict):
                 return any(
-                    is_expr_tainted(v, tainted_vars, request_names, argv_names, module_aliases)
+                    is_expr_tainted(
+                        v,
+                        tainted_vars,
+                        request_names,
+                        argv_names,
+                        module_aliases,
+                        helper_call_tainted,
+                    )
                     for v in expr.right.values
                     if v is not None
                 )
@@ -506,9 +576,17 @@ def is_expr_tainted(
             and expr.func.id == "str"
             and expr.args
             and is_expr_tainted(
-                expr.args[0], tainted_vars, request_names, argv_names, module_aliases
+                expr.args[0],
+                tainted_vars,
+                request_names,
+                argv_names,
+                module_aliases,
+                helper_call_tainted,
             )
         ):
+            return True
+
+        if helper_call_tainted is not None and helper_call_tainted(expr):
             return True
 
     # Subscripts on tainted collections: tainted_dict['id']
@@ -648,11 +726,17 @@ class PythonASTSecurityAnalyzer:
         self._sql_finding_by_key: dict[tuple[int, int], Finding] = {}
         self._param_vars: set[str] = set()
         self._param_sql_vars: set[str] = set()
+        self._current_all_params: set[str] = set()
+        self._current_call_tainted_params: set[str] = set()
         self._current_class_name: str | None = None
+        self._current_func_qual_name: str | None = None
         self._class_names: set[str] = set()
         self._var_class_types: dict[str, str] = {}
         self._func_defs: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         self._callee_tainted_params: dict[str, set[str]] = {}
+        self._func_returns_tainted: dict[str, bool] = {}
+        self._func_return_param_deps: dict[str, set[str]] = {}
+        self._func_return_literals: dict[str, list[str]] = {}
         self._func_contexts: list[
             tuple[
                 str,
@@ -686,16 +770,21 @@ class PythonASTSecurityAnalyzer:
         """Analyze a single function body with framework and call-site tainted parameters."""
         saved_param_vars = set(self._param_vars)
         saved_param_sql_vars = set(self._param_sql_vars)
+        saved_all_params = set(self._current_all_params)
+        saved_call_tainted = set(self._current_call_tainted_params)
+        saved_func_qn = self._current_func_qual_name
         try:
+            self._current_func_qual_name = qual_name
             framework_tainted = _extract_framework_tainted_params(stmt)
             call_tainted = set(self._callee_tainted_params.get(qual_name, ()))
             initial_tainted = framework_tainted | call_tainted
             all_params = (
                 list(stmt.args.posonlyargs) + list(stmt.args.args) + list(stmt.args.kwonlyargs)
             )
-            self._param_vars = {
-                a.arg for a in all_params if a.arg not in ("self", "cls")
-            } - initial_tainted
+            all_param_names = {a.arg for a in all_params if a.arg not in ("self", "cls")}
+            self._current_all_params = all_param_names
+            self._current_call_tainted_params = call_tainted - framework_tainted
+            self._param_vars = all_param_names - initial_tainted
             self._param_sql_vars = set()
 
             self._analyze_statements(
@@ -711,6 +800,9 @@ class PythonASTSecurityAnalyzer:
         finally:
             self._param_vars = saved_param_vars
             self._param_sql_vars = saved_param_sql_vars
+            self._current_all_params = saved_all_params
+            self._current_call_tainted_params = saved_call_tainted
+            self._current_func_qual_name = saved_func_qn
 
     def analyze(self, tree: ast.AST) -> tuple[list[Finding], list[Finding]]:
         """Run AST security analysis across the given syntax tree."""
@@ -735,18 +827,23 @@ class PythonASTSecurityAnalyzer:
                 # Bounded fixed-point interprocedural propagation with early convergence
                 max_passes = min(16, max(8, len(self._func_contexts) + 1))
                 for _ in range(max_passes):
-                    snapshot = {k: set(v) for k, v in self._callee_tainted_params.items()}
+                    snapshot_params = {k: set(v) for k, v in self._callee_tainted_params.items()}
+                    snapshot_ret_t = dict(self._func_returns_tainted)
+                    snapshot_ret_deps = {k: set(v) for k, v in self._func_return_param_deps.items()}
                     for qual_name, fn_node, m_al, f_al, req_n, arg_n in list(self._func_contexts):
-                        if self._callee_tainted_params.get(qual_name):
-                            saved_cls = self._current_class_name
-                            self._current_class_name = (
-                                qual_name.split(".", 1)[0] if "." in qual_name else None
-                            )
-                            try:
-                                self._analyze_function(qual_name, fn_node, m_al, f_al, req_n, arg_n)
-                            finally:
-                                self._current_class_name = saved_cls
-                    if self._callee_tainted_params == snapshot:
+                        saved_cls = self._current_class_name
+                        self._current_class_name = (
+                            qual_name.split(".", 1)[0] if "." in qual_name else None
+                        )
+                        try:
+                            self._analyze_function(qual_name, fn_node, m_al, f_al, req_n, arg_n)
+                        finally:
+                            self._current_class_name = saved_cls
+                    if (
+                        self._callee_tainted_params == snapshot_params
+                        and self._func_returns_tainted == snapshot_ret_t
+                        and self._func_return_param_deps == snapshot_ret_deps
+                    ):
                         break
         except RecursionError:
             self.context.record_diagnostic(
@@ -1045,7 +1142,37 @@ class PythonASTSecurityAnalyzer:
                 )
                 continue
 
-            # 8. Standard statement: Check sinks in calls within statement
+            # 8. Return statement summary for interprocedural return-value propagation
+            if isinstance(stmt, ast.Return):
+                self._check_calls_in_node(
+                    stmt,
+                    tainted_vars,
+                    assigned_literals,
+                    module_aliases,
+                    function_aliases,
+                    request_names,
+                    argv_names,
+                    truthy_vars,
+                )
+                if stmt.value is not None and self._current_func_qual_name:
+                    qn = self._current_func_qual_name
+                    non_param_tainted = tainted_vars - self._current_call_tainted_params
+                    if self._is_expr_tainted(
+                        stmt.value, non_param_tainted, request_names, argv_names, module_aliases
+                    ):
+                        self._func_returns_tainted[qn] = True
+                    for param_name in self._current_all_params:
+                        if _references_any_var(stmt.value, {param_name}):
+                            self._func_return_param_deps.setdefault(qn, set()).add(param_name)
+                    ret_lits = extract_literal_strings(stmt.value, assigned_literals)
+                    if ret_lits:
+                        existing_lits = self._func_return_literals.setdefault(qn, [])
+                        for lit in ret_lits:
+                            if lit not in existing_lits:
+                                existing_lits.append(lit)
+                continue
+
+            # 9. Standard statement: Check sinks in calls within statement
             self._check_calls_in_node(
                 stmt,
                 tainted_vars,
@@ -1094,7 +1221,7 @@ class PythonASTSecurityAnalyzer:
                             lits = extract_literal_strings(stmt.value, assigned_literals)
                             self._assign_target(target, is_t, lits, tainted_vars, assigned_literals)
                 else:
-                    is_t = is_expr_tainted(
+                    is_t = self._is_expr_tainted(
                         stmt.value, tainted_vars, request_names, argv_names, module_aliases
                     )
                     lits = extract_literal_strings(stmt.value, assigned_literals)
@@ -1120,7 +1247,7 @@ class PythonASTSecurityAnalyzer:
 
             elif isinstance(stmt, ast.AnnAssign):
                 if stmt.value is not None:
-                    is_t = is_expr_tainted(
+                    is_t = self._is_expr_tainted(
                         stmt.value, tainted_vars, request_names, argv_names, module_aliases
                     )
                     lits = extract_literal_strings(stmt.value, assigned_literals)
@@ -1281,15 +1408,10 @@ class PythonASTSecurityAnalyzer:
             calls.extend(self._collect_calls(child))
         return calls
 
-    def _record_call_taint_edges(
-        self,
-        call: ast.Call,
-        tainted_vars: set[str],
-        request_names: set[str],
-        argv_names: set[str],
-        module_aliases: dict[str, str],
-    ) -> None:
-        """Record tainted arguments passed to same-module helper functions."""
+    def _resolve_call_target(
+        self, call: ast.Call
+    ) -> tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, bool] | None:
+        """Resolve a Call node to (qualified_name, function_def, skip_first_self) if in-module."""
         fn_name: str | None = None
         skip_first = False
         if isinstance(call.func, ast.Name):
@@ -1307,16 +1429,89 @@ class PythonASTSecurityAnalyzer:
                 skip_first = True
 
         if fn_name is None or fn_name not in self._func_defs:
-            return
+            return None
+        return fn_name, self._func_defs[fn_name], skip_first
 
-        fn_def = self._func_defs[fn_name]
+    def _is_helper_call_tainted(
+        self,
+        call: ast.Call,
+        tainted_vars: set[str],
+        request_names: set[str],
+        argv_names: set[str],
+        module_aliases: dict[str, str],
+    ) -> bool:
+        """Return True if a call to an in-module helper returns tainted data."""
+        resolved = self._resolve_call_target(call)
+        if resolved is None:
+            return False
+        fn_name, fn_def, skip_first = resolved
+        if self._func_returns_tainted.get(fn_name):
+            return True
+        param_deps = self._func_return_param_deps.get(fn_name)
+        if not param_deps:
+            return False
+
+        pos_params = list(fn_def.args.posonlyargs) + list(fn_def.args.args)
+        if skip_first and pos_params and pos_params[0].arg in ("self", "cls"):
+            pos_params = pos_params[1:]
+
+        for idx, arg in enumerate(call.args):
+            if (
+                idx < len(pos_params)
+                and pos_params[idx].arg in param_deps
+                and self._is_expr_tainted(
+                    arg, tainted_vars, request_names, argv_names, module_aliases
+                )
+            ):
+                return True
+        return any(
+            kw.arg in param_deps
+            and self._is_expr_tainted(
+                kw.value, tainted_vars, request_names, argv_names, module_aliases
+            )
+            for kw in call.keywords
+        )
+
+    def _is_expr_tainted(
+        self,
+        expr: ast.AST | None,
+        tainted_vars: set[str],
+        request_names: set[str],
+        argv_names: set[str],
+        module_aliases: dict[str, str],
+    ) -> bool:
+        """Check expression taint including in-module helper return summaries."""
+        return is_expr_tainted(
+            expr,
+            tainted_vars,
+            request_names,
+            argv_names,
+            module_aliases,
+            helper_call_tainted=lambda c: self._is_helper_call_tainted(
+                c, tainted_vars, request_names, argv_names, module_aliases
+            ),
+        )
+
+    def _record_call_taint_edges(
+        self,
+        call: ast.Call,
+        tainted_vars: set[str],
+        request_names: set[str],
+        argv_names: set[str],
+        module_aliases: dict[str, str],
+    ) -> None:
+        """Record tainted arguments passed to same-module helper functions."""
+        resolved = self._resolve_call_target(call)
+        if resolved is None:
+            return
+        fn_name, fn_def, skip_first = resolved
         pos_params = list(fn_def.args.posonlyargs) + list(fn_def.args.args)
         if skip_first and pos_params and pos_params[0].arg in ("self", "cls"):
             pos_params = pos_params[1:]
 
         target_tainted = self._callee_tainted_params.setdefault(fn_name, set())
         for idx, arg in enumerate(call.args):
-            if idx < len(pos_params) and is_expr_tainted(
+            if idx < len(pos_params) and self._is_expr_tainted(
                 arg, tainted_vars, request_names, argv_names, module_aliases
             ):
                 target_tainted.add(pos_params[idx].arg)
@@ -1333,7 +1528,7 @@ class PythonASTSecurityAnalyzer:
             if (
                 kw.arg
                 and kw.arg in valid_names
-                and is_expr_tainted(
+                and self._is_expr_tainted(
                     kw.value, tainted_vars, request_names, argv_names, module_aliases
                 )
             ):
@@ -1369,7 +1564,9 @@ class PythonASTSecurityAnalyzer:
         if query_arg is None:
             return
 
+        raw_query_arg = query_arg
         query_arg = _unwrap_sql_query_arg(query_arg)
+        was_text_wrapped = query_arg is not raw_query_arg
 
         # Check receiver & query keyword false-positive controls
         try:
@@ -1380,21 +1577,25 @@ class PythonASTSecurityAnalyzer:
         tokens = set(re.split(r"[._]", receiver_str))
 
         query_literals = extract_literal_strings(query_arg, assigned_literals)
+        if isinstance(query_arg, ast.Call):
+            resolved_q = self._resolve_call_target(query_arg)
+            if resolved_q is not None:
+                query_literals.extend(self._func_return_literals.get(resolved_q[0], ()))
         combined_text = " ".join(query_literals).upper()
         has_sql_keyword = any(re.search(r"\b" + kw + r"\b", combined_text) for kw in SQL_KEYWORDS)
 
         if has_sql_keyword:
             # Explicit SQL keyword present (e.g. SELECT, INSERT, etc.)
             pass
-        elif not query_literals and bool(tokens & STRONG_DB_RECEIVERS):
-            # Dynamic query variable without literal strings, passed to strong DB receiver
+        elif not query_literals and (bool(tokens & STRONG_DB_RECEIVERS) or was_text_wrapped):
+            # Dynamic query variable without literal strings, passed to strong DB receiver or text()
             pass
         else:
             # Query has literal strings without SQL keywords, or query has no literals
             # and receiver is not a strong DB receiver.
             return
 
-        expr_tainted = is_expr_tainted(
+        expr_tainted = self._is_expr_tainted(
             query_arg, tainted_vars, request_names, argv_names, module_aliases
         )
         param_sql_interpolated = (
