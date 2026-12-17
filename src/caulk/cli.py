@@ -20,7 +20,7 @@ from rich.markup import escape as escape_markup
 from rich.table import Table
 
 from caulk import __version__
-from caulk.config import CaulkConfig, write_default_config
+from caulk.config import DEFAULT_EXCLUDED_PATTERNS, CaulkConfig, write_default_config
 from caulk.history.git import is_git_installed, is_git_repo, parse_blob_size, validate_git_ref
 from caulk.history.scanner import GitHistoryScanner
 from caulk.logs.analyzer import LogAnalyzer
@@ -263,6 +263,13 @@ def scan_command(
             help="Path to .caulk.toml configuration file.",
         ),
     ] = None,
+    no_config: Annotated[
+        bool,
+        typer.Option(
+            "--no-config",
+            help="Ignore repository .caulk.toml and use built-in defaults.",
+        ),
+    ] = False,
     check_vulns: Annotated[
         bool,
         typer.Option(
@@ -314,7 +321,12 @@ def scan_command(
 
     # 2. Load configuration
     try:
-        caulk_config = CaulkConfig.load(config_path=config, base_dir=target_resolved)
+        if config is not None:
+            caulk_config = CaulkConfig.load(config_path=config, base_dir=target_resolved)
+        elif no_config:
+            caulk_config = CaulkConfig(exclude_patterns=list(DEFAULT_EXCLUDED_PATTERNS))
+        else:
+            caulk_config = CaulkConfig.load(config_path=None, base_dir=target_resolved)
     except Exception as err:
         err_console.print(f"[bold red]Configuration Error:[/bold red] {err}")
         raise typer.Exit(code=EXIT_USAGE_ERROR) from err
@@ -511,6 +523,13 @@ def history_scan_command(
             help="Path to .caulk.toml configuration file.",
         ),
     ] = None,
+    no_config: Annotated[
+        bool,
+        typer.Option(
+            "--no-config",
+            help="Ignore repository .caulk.toml and use built-in defaults.",
+        ),
+    ] = False,
     max_depth: Annotated[
         int | None,
         typer.Option(

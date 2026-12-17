@@ -561,6 +561,9 @@ class GitHistoryScanner:
             blobs_skipped_error=self._blobs_read_errors,
             scan_scope=scan_scope,
             refs_scanned=refs_scanned,
+            active_excludes=list(self.config.exclude_patterns),
+            disabled_rules=sorted(self.config.disabled_rules),
+            inline_suppressions=0,
             is_complete=is_complete,
         )
 

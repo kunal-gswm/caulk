@@ -145,6 +145,18 @@ def render_terminal_report(
             f"[dim]Ecosystems:[/dim] [bold cyan]{ecosystems_str}[/bold cyan]  "
             f"[dim]Duration:[/dim] [bold]{result.summary.duration_seconds}s[/bold]"
         )
+
+    excludes_str = (
+        ", ".join(result.summary.active_excludes) if result.summary.active_excludes else "none"
+    )
+    disabled_str = (
+        ", ".join(result.summary.disabled_rules) if result.summary.disabled_rules else "none"
+    )
+    con.print(
+        f"[dim]Active excludes:[/dim] {excludes_str}  "
+        f"[dim]Disabled rules:[/dim] {disabled_str}  "
+        f"[dim]Inline suppressions:[/dim] [bold]{result.summary.inline_suppressions}[/bold]"
+    )
     con.print()
 
     # Incompleteness warning panel

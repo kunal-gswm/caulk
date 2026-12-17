@@ -150,10 +150,19 @@ class CaulkScanner:
 
         # 7. Filter inline-suppressed findings before releasing caches
         python_comments_cache: dict[Path, dict[int, list[str]]] = {}
-        active_raw_findings = [
-            f for f in raw_findings if not _is_inline_suppressed(f, context, python_comments_cache)
-        ]
+        active_raw_findings: list[Finding] = []
+        inline_suppressions = 0
+        for f in raw_findings:
+            if _is_inline_suppressed(f, context, python_comments_cache):
+                inline_suppressions += 1
+            else:
+                active_raw_findings.append(f)
         context.clear_caches()
+
+        if len(inventory.files) == 0:
+            errors.append(
+                "No files were scanned (all files excluded or target directory has no scannable files)."
+            )
 
         # 8. Sanitize and redact all evidence
         sanitized_findings: list[Finding] = []
@@ -220,6 +229,9 @@ class CaulkScanner:
             severity_counts=sev_counts,
             ecosystems_detected=sorted(inventory.ecosystems),
             checks_not_performed=checks_not_performed,
+            active_excludes=list(self.config.exclude_patterns),
+            disabled_rules=sorted(self.config.disabled_rules),
+            inline_suppressions=inline_suppressions,
             is_complete=not bool(errors),
         )
 
