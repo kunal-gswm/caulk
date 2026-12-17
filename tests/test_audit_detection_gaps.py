@@ -189,7 +189,7 @@ def test_sec008_git_tracking_ignored_untracked_non_git_and_history(tmp_path: Pat
     non_git.mkdir()
     (non_git / ".env").write_text("SECRET_TOKEN=LocalOnlySecret99\n", encoding="utf-8")
     with patch(
-        "caulk.rules.secrets.subprocess.run",
+        "caulk.git_exec.subprocess.run",
         return_value=subprocess.CompletedProcess(["git"], 128, stdout="", stderr="not a git repo"),
     ):
         non_git_res = CaulkScanner().scan(non_git)
@@ -199,7 +199,7 @@ def test_sec008_git_tracking_ignored_untracked_non_git_and_history(tmp_path: Pat
     assert "Committed" not in non_git_sec008[0].title
 
     # Git unavailable fallback must NOT claim file is committed
-    with patch("caulk.rules.secrets.subprocess.run", side_effect=OSError("git not found")):
+    with patch("caulk.git_exec.subprocess.run", side_effect=OSError("git not found")):
         err_res = CaulkScanner().scan(repo)
     err_sec008 = {f.file_path: f for f in err_res.findings if f.rule_id == "SEC008"}
     assert err_sec008[".env"].confidence == Confidence.LOW
@@ -432,7 +432,7 @@ def test_sec008_all_seven_scenarios_and_git_caching(tmp_path: Path) -> None:
     (repo / ".env.staging").write_text("SECRET_TOKEN=StagingUntrackedSecret99\n", encoding="utf-8")
 
     real_run = subprocess.run
-    with patch("caulk.rules.secrets.subprocess.run", wraps=real_run) as spy_run:
+    with patch("caulk.git_exec.subprocess.run", wraps=real_run) as spy_run:
         fs_res = CaulkScanner().scan(repo)
         # 5 .env* files in repo -> at most 3 git commands total (cached per ScanContext)
         assert spy_run.call_count <= 3
