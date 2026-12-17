@@ -428,8 +428,12 @@ class DatabaseConnectionStringRule(Rule):
                 password = match.group(3)
                 host = match.group(4)
 
-                # Check dummy or localhost combinations
+                # Check dummy or interpolated passwords
                 if is_placeholder_string(password) or is_placeholder_string(user):
+                    continue
+                if (password.startswith("{") and password.endswith("}")) or (
+                    password.startswith("${") and password.endswith("}")
+                ):
                     continue
                 if any(dummy in raw_match.lower() for dummy in DUMMY_CONNECTION_PATTERNS):
                     continue
@@ -439,13 +443,29 @@ class DatabaseConnectionStringRule(Rule):
                     "127.0.0.1",
                     "0.0.0.0",
                     "::1",
-                ) and password.lower() in (
-                    "root",
-                    "password",
+                    "db",
                     "postgres",
-                    "admin",
-                    "pass",
-                    "test",
+                    "postgresql",
+                    "mysql",
+                    "mariadb",
+                    "redis",
+                    "mongo",
+                    "mongodb",
+                    "rabbitmq",
+                    "amqp",
+                    "database",
+                    "cache",
+                ) and (
+                    user.lower() == password.lower()
+                    or password.lower()
+                    in (
+                        "root",
+                        "password",
+                        "postgres",
+                        "admin",
+                        "pass",
+                        "test",
+                    )
                 ):
                     continue
 
