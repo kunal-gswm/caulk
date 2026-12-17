@@ -51,51 +51,9 @@ class ProjectInventory:
         return [f for f in self.files if Path(f.rel_path).suffix.lower() in ext_set]
 
 
-_BINARY_ASSET_EXTENSIONS: frozenset[str] = frozenset(
-    {
-        ".ai",
-        ".eps",
-        ".pdf",
-        ".psd",
-        ".png",
-        ".jpg",
-        ".jpeg",
-        ".gif",
-        ".webp",
-        ".ico",
-        ".bmp",
-        ".tiff",
-        ".woff",
-        ".woff2",
-        ".ttf",
-        ".otf",
-        ".eot",
-        ".zip",
-        ".gz",
-        ".tar",
-        ".bz2",
-        ".xz",
-        ".7z",
-        ".rar",
-        ".pyc",
-        ".pyo",
-        ".so",
-        ".dll",
-        ".dylib",
-        ".exe",
-        ".bin",
-        ".wasm",
-        ".sqlite",
-        ".db",
-        ".pack",
-        ".idx",
-    }
-)
-
-
 def is_binary_content(sample: bytes) -> bool:
-    """Heuristic check for binary content using null bytes and binary asset signatures."""
-    return b"\x00" in sample or sample.startswith((b"%!PS-Adobe-", b"%PDF-"))
+    """Heuristic check for binary content using null byte detection."""
+    return b"\x00" in sample
 
 
 def matches_any_pattern(rel_path: str, name: str, patterns: list[str]) -> bool:
@@ -249,16 +207,14 @@ def discover_project(
                 )
                 continue
 
-            # Known binary asset extensions skip cleanly before size check
-            if file_path.suffix.lower() in _BINARY_ASSET_EXTENSIONS:
-                inventory.skipped.append(SkippedFile(rel_path=rel_f, reason="binary_file"))
-                continue
-
-            # Binary check on sample before size limit so large binary assets skip cleanly
+            # Read sample for NUL-byte binary check (and PostScript/PDF header check if oversized)
             try:
                 with open(file_path, "rb") as bf:
                     sample = bf.read(min(8192, stat_result.st_size))
-                    if is_binary_content(sample):
+                    is_oversized = stat_result.st_size > cfg.max_file_size_bytes
+                    if is_binary_content(sample) or (
+                        is_oversized and sample.startswith((b"%!PS-Adobe-", b"%PDF-"))
+                    ):
                         inventory.skipped.append(SkippedFile(rel_path=rel_f, reason="binary_file"))
                         continue
             except (OSError, PermissionError) as err:

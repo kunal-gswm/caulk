@@ -113,9 +113,9 @@ def test_pr_ignore_comment_added_above_existing_line_not_trusted(tmp_path: Path)
 
 
 def test_requests_logo_ai_recognized_as_binary(tmp_path: Path) -> None:
-    """Item 4: Large .ai / PostScript-header assets must be recognized as binary, not oversized text."""
+    """Item 4: Oversized %!PS-Adobe- / %PDF- assets skip as binary; NUL-byte check only for is_binary_content."""
     header = b"%!PS-Adobe-3.0\n%%Creator: Adobe Illustrator(R) 17.0\n"
-    assert is_binary_content(header) is True
+    assert is_binary_content(header) is False
 
     (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
     ai_file = tmp_path / "requests-logo.ai"
@@ -128,6 +128,37 @@ def test_requests_logo_ai_recognized_as_binary(tmp_path: Path) -> None:
     res = CaulkScanner().scan(tmp_path)
     assert res.summary.is_complete is True
     assert res.errors == []
+
+
+def test_secrets_in_binary_named_and_pdf_prefixed_files_within_limit(tmp_path: Path) -> None:
+    """Files within size limit are never skipped by extension or %PDF- header; only NUL-byte check applies."""
+    (tmp_path / "keys.bin").write_text(
+        'AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\n', encoding="utf-8"
+    )
+    (tmp_path / ".env.db").write_text("DB_PASSWORD=SuperSecretDbPass99\n", encoding="utf-8")
+    (tmp_path / "config.pdf").write_text(
+        'AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\n', encoding="utf-8"
+    )
+    (tmp_path / ".env").write_text(
+        '%PDF-1.4\nAWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE"\n', encoding="utf-8"
+    )
+
+    res = CaulkScanner().scan(tmp_path)
+    flagged_files = {f.file_path for f in res.findings}
+    assert "keys.bin" in flagged_files
+    assert ".env.db" in flagged_files
+    assert "config.pdf" in flagged_files
+    assert ".env" in flagged_files
+
+
+def test_oversized_non_binary_file_marks_scan_incomplete(tmp_path: Path) -> None:
+    """Oversized text files without NUL bytes or %PDF-/%!PS-Adobe- mark scan incomplete."""
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "huge.txt").write_bytes(b"A" * 2_200_000)
+
+    res = CaulkScanner().scan(tmp_path)
+    assert res.summary.is_complete is False
+    assert any("huge.txt" in err and "file_too_large_" in err for err in res.errors)
 
 
 def test_cfg004_dotted_prefix_env_and_safe_examples(tmp_path: Path) -> None:

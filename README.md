@@ -132,7 +132,7 @@ disabled = []                  # Rule IDs to skip (e.g. ["CFG002"])
 - **Output formats:** `--format text|json|sarif` and `--output <FILE>`.
 - **History scope (`history scan`):** `--max-depth`, `--since`, `--ref`, `--max-blob-size`, `--exclude`, `--no-progress`.
 - **Web crawl & safety limits (`web scan`):** `--max-pages` (`1..200`, default `25`), `--max-depth` (`0..10`, default `2`), `--timeout` (`0.5..60.0`s, default `10.0`), `--rate-limit` (`0.0..100.0` req/s, default `5.0`).
-- **Inline rule suppression (working-tree scans):** Place `# caulk: ignore <RULE_ID>` (or `// caulk: ignore <RULE_ID>`) on the target line or the line immediately above it. For Python files, directives are parsed using Python's `tokenize` module so string literals cannot spoof suppressions.
+- **Inline rule suppression (working-tree scans):** Place `# caulk: ignore <RULE_ID>` on the target line (same line only). For Python files, directives are parsed using Python's `tokenize` module so string literals cannot spoof suppressions.
 
 ### Pre-commit Integration
 
