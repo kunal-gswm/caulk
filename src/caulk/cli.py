@@ -16,6 +16,7 @@ from typing import Annotated
 
 import typer
 from rich.console import Console
+from rich.markup import escape as escape_markup
 from rich.table import Table
 
 from caulk import __version__
@@ -25,6 +26,13 @@ from caulk.history.scanner import GitHistoryScanner
 from caulk.logs.analyzer import LogAnalyzer
 from caulk.models import FindingCategory, ScanResult, Severity
 from caulk.reporting.json_report import generate_json_report, write_json_report
+from caulk.reporting.pdf_report import (
+    PdfDependencyError,
+    default_pdf_path,
+    render_pdf_terminal_summary,
+    should_auto_generate_pdf,
+    write_pdf_report,
+)
 from caulk.reporting.sarif import generate_sarif_report, write_sarif_report
 from caulk.reporting.terminal import render_terminal_report
 from caulk.rules.registry import registry
@@ -84,6 +92,12 @@ def _emit_report_and_exit(
     fail_threshold: Severity,
     *,
     announce_saved: bool = True,
+    verbose: bool = False,
+    limit: int | None = None,
+    min_display_severity: Severity | None = None,
+    summary_only: bool = False,
+    no_pdf: bool = False,
+    pdf_path: Path | None = None,
 ) -> None:
     """Emit scan report in requested format and exit with deterministic code."""
     if format == OutputFormat.JSON:
@@ -108,8 +122,58 @@ def _emit_report_and_exit(
         else:
             sys.stdout.write(sarif_str + "\n")
             sys.stdout.flush()
+    elif format == OutputFormat.PDF:
+        target_pdf = pdf_path or output or default_pdf_path()
+        try:
+            write_pdf_report(result, target_pdf)
+        except (PdfDependencyError, OSError) as err:
+            err_console.print(
+                f"[bold red]Error generating PDF report:[/bold red] {escape_markup(str(err))}"
+            )
+            raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
+        render_pdf_terminal_summary(result, target_pdf, console=console)
     else:
-        render_terminal_report(result, console=console)
+        pdf_handled = False
+        if pdf_path is not None:
+            try:
+                write_pdf_report(result, pdf_path)
+            except (PdfDependencyError, OSError) as err:
+                err_console.print(
+                    f"[bold red]Error generating PDF report:[/bold red] {escape_markup(str(err))}"
+                )
+                raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
+            render_pdf_terminal_summary(result, pdf_path, console=console)
+            pdf_handled = True
+        elif should_auto_generate_pdf(
+            result,
+            output_format=format.value,
+            no_pdf=no_pdf,
+            explicit_pdf=pdf_path,
+            verbose=verbose,
+            limit=limit,
+            min_severity=min_display_severity,
+            summary_only=summary_only,
+        ):
+            auto_pdf = default_pdf_path()
+            try:
+                write_pdf_report(result, auto_pdf)
+            except (PdfDependencyError, OSError) as err:
+                err_console.print(
+                    f"[yellow]Automatic PDF skipped:[/yellow] {escape_markup(str(err))}"
+                )
+            else:
+                render_pdf_terminal_summary(result, auto_pdf, console=console)
+                pdf_handled = True
+
+        if not pdf_handled:
+            render_terminal_report(
+                result,
+                console=console,
+                verbose=verbose,
+                limit=limit,
+                min_severity=min_display_severity,
+                summary_only=summary_only,
+            )
         if output:
             try:
                 write_json_report(result, output)
@@ -132,6 +196,7 @@ class OutputFormat(StrEnum):
     TEXT = "text"
     JSON = "json"
     SARIF = "sarif"
+    PDF = "pdf"
 
 
 def version_callback(value: bool) -> None:
@@ -623,13 +688,71 @@ def web_scan(
             help="Maximum requests per second (0 disables rate-limit delay).",
         ),
     ] = 5.0,
+    verbose: Annotated[
+        bool,
+        typer.Option(
+            "--verbose",
+            "-V",
+            help="Show complete ungrouped findings and all affected URLs in terminal output.",
+        ),
+    ] = False,
+    limit: Annotated[
+        int | None,
+        typer.Option(
+            "--limit",
+            min=1,
+            help="Maximum number of finding groups or cards to display in terminal output.",
+        ),
+    ] = None,
+    min_severity: Annotated[
+        str | None,
+        typer.Option(
+            "--severity",
+            help="Filter terminal display to findings at or above this severity (CRITICAL, HIGH, MEDIUM, LOW, INFO).",
+        ),
+    ] = None,
+    summary_only: Annotated[
+        bool,
+        typer.Option(
+            "--summary",
+            help="Display a compact rule and severity summary in terminal output without individual cards.",
+        ),
+    ] = False,
+    no_pdf: Annotated[
+        bool,
+        typer.Option(
+            "--no-pdf",
+            help="Disable automatic PDF report generation when terminal output exceeds ~2x terminal height.",
+        ),
+    ] = False,
+    pdf_output: Annotated[
+        Path | None,
+        typer.Option(
+            "--pdf",
+            help="Explicitly write a PDF security report to the specified file path.",
+        ),
+    ] = None,
 ) -> None:
     """Inspect a website URL for HTTP, TLS, and browser-facing security issues."""
+    if no_pdf and (pdf_output is not None or format == OutputFormat.PDF):
+        err_console.print(
+            "[bold red]Error:[/bold red] Cannot combine --no-pdf with --pdf or --format pdf."
+        )
+        raise typer.Exit(code=EXIT_USAGE_ERROR)
+
     try:
         fail_threshold = Severity.from_string(threshold)
     except ValueError as err:
         err_console.print(f"[bold red]Error:[/bold red] {err}")
         raise typer.Exit(code=EXIT_USAGE_ERROR) from err
+
+    display_severity: Severity | None = None
+    if min_severity is not None:
+        try:
+            display_severity = Severity.from_string(min_severity)
+        except ValueError as err:
+            err_console.print(f"[bold red]Error:[/bold red] {err}")
+            raise typer.Exit(code=EXIT_USAGE_ERROR) from err
 
     cfg = WebScanConfig(
         max_pages=max_pages,
@@ -653,6 +776,12 @@ def web_scan(
         output=output,
         fail_threshold=fail_threshold,
         announce_saved=False,
+        verbose=verbose,
+        limit=limit,
+        min_display_severity=display_severity,
+        summary_only=summary_only,
+        no_pdf=no_pdf,
+        pdf_path=pdf_output,
     )
 
 
