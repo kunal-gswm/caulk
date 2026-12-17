@@ -251,15 +251,21 @@ uv run mypy src
 
 ---
 
-## 11. Known Limitations
+## 11. Beta Status & Known Limitations
 
-- **Python AST SAST:** Intraprocedural only; dynamic dispatch, cross-module call graphs, and `getattr`/`setattr` reflection are out of scope.
+> **Beta Notice:** Caulk is currently in **beta**. While deterministic secret, SAST, and configuration checks detect real issues (such as hardcoded production API keys and fallback Django `SECRET_KEY` values), **rule precision on real-world repositories still has a high false-alarm rate**, particularly inside `tests/` fixtures, mock data, and local development configurations. Do not treat raw findings as an unreviewed CI gate without tuning `.caulk.toml` exclusions or reviewing `LOW`-confidence test-fixture findings.
+
+- **Real-world benchmark (14 Flask/FastAPI/Django apps on Windows; `searxng` skipped on Windows NTFS):**
+  - Raising `max_file_size_bytes` to `5 MB` and tightening `SEC002`/`SEC005`/`SEC006`/`SEC007`/`SAST001` filters improved complete scans from `7/14` (`main`) to `13/14`, reduced total findings from `409` to `269`, and reduced `HIGH`+`CRITICAL` findings from `360` to `178` while reducing total runtime (`959.3s` → `914.8s`).
+- **5-repository rerun (`alerta`, `changedetection.io`, `litellm`, `flagsmith`, `taiga-back` — *not independent*, as these repos were used for rule tuning):**
+  - Sampled `68` `HIGH`/`CRITICAL` findings (`<= 20` per repo): `3` `CRITICAL` (`0` TP, `3` FA — `100.0%` FA), `65` `HIGH` (`1` TP, `63` FA, `1` unsure — `96.9%` FA), mostly driven by `SEC007` in `tests/` fixtures (`LOW` confidence) and `BerriAI/litellm` (`2,974` total findings, `436.9s`–`607.9s` runtime).
+- **Python AST SAST:** Intraprocedural only (with bounded in-module helper propagation); dynamic dispatch, cross-module call graphs, and `getattr`/`setattr` reflection are out of scope. Parameter-only SQL findings without traced user input are reported at `MEDIUM` severity.
 - **Dependency advisories:** Disabled by default (`--check-vulns` required for `DEP003`); availability depends on `api.osv.dev`.
 - **Legacy TLS probing (`WEB005`):** Probing `TLSv1` / `TLSv1.1` depends on whether the host's OpenSSL build permits legacy client handshakes.
 - **Web crawling:** Unauthenticated, read-only, same-origin, and bounded by `--max-pages` / `--max-depth`.
 - **Log analysis:** Pattern-based suspicious indicators only; log lines alone cannot confirm whether an attack succeeded.
-- **False positives & negatives:** Deterministic rules favor low noise over exhaustive heuristics and can miss obfuscated patterns. See [docs/detection-coverage.md](docs/detection-coverage.md).
-- **Oversized `%PDF-` / `%!PS-Adobe-` files:** A file larger than the `2 MB` size limit that begins with `%PDF-` or `%!PS-Adobe-` is skipped as binary without marking the scan incomplete, so padding a file past `2 MB` behind those headers could hide content from working-tree scans.
+- **False positives & negatives:** Deterministic rules can still flag test fixtures or miss obfuscated patterns. See [docs/detection-coverage.md](docs/detection-coverage.md).
+- **Oversized `%PDF-` / `%!PS-Adobe-` files:** A file larger than the `5 MB` size limit that begins with `%PDF-` or `%!PS-Adobe-` is skipped as binary without marking the scan incomplete, so padding a file past `5 MB` behind those headers could hide content from working-tree scans.
 
 ---
 
