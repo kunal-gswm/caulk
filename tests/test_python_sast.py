@@ -666,7 +666,8 @@ def handler(request):
         ["scan", str(repo), "--category", "SAST", "--disable", "SAST001"],
     )
     assert result.exit_code == EXIT_FINDINGS_BREACH_THRESHOLD
-    assert "SAST001" not in result.output
+    assert "Python SQL Injection" not in result.output
+    assert "Disabled rules: SAST001" in result.output
     assert "SAST002" in result.output
 
 
@@ -1162,7 +1163,8 @@ def test_cli_disable_case_insensitive_flag(cli_runner: CliRunner, tmp_path: Path
     )
 
     result = cli_runner.invoke(app, ["scan", str(repo), "--disable", "sast001"])
-    assert "SAST001" not in result.output
+    assert "Python SQL Injection" not in result.output
+    assert "Disabled rules: SAST001" in result.output
 
 
 # ==============================================================================
