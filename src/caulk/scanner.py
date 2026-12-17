@@ -106,6 +106,10 @@ class CaulkScanner:
             "unreadable_file_",
             "read_error_",
             "path_resolution_error",
+            "symlink_outside_root",
+            "unresolvable_symlink",
+            "symlink_escape",
+            "exceeded_max_depth_",
         )
         for skip in inventory.skipped:
             if skip.reason.startswith(incomplete_prefixes):
