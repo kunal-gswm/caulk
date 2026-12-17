@@ -55,6 +55,8 @@ _HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 def _collect_pr_added_lines(target_path: Path, base_ref: str) -> dict[str, set[int]] | None:
     """Return a map of normalized relative path -> added line numbers since base_ref.
 
+    Uses ``git diff --name-only -z`` and per-file ``git diff --no-ext-diff --no-textconv``
+    so non-ASCII filenames, spaces, and added ``++ `` lines are handled safely.
     Returns None if base_ref cannot be resolved or diffed (fail-closed signal).
     """
     candidates = [base_ref] if base_ref.startswith("origin/") else [f"origin/{base_ref}", base_ref]
@@ -70,42 +72,56 @@ def _collect_pr_added_lines(target_path: Path, base_ref: str) -> dict[str, set[i
     if resolved_ref is None:
         return None
 
-    diff_res = None
+    chosen_range: str | None = None
+    names_res = None
     for rev_range in (f"{resolved_ref}...HEAD", f"{resolved_ref}..HEAD"):
         try:
             res = run_git(
                 target_path,
-                ["diff", "-U0", "--relative", "--no-renames", rev_range],
+                ["diff", "--name-only", "-z", "--relative", "--no-renames", rev_range],
                 timeout=15,
             )
         except OSError:
             return None
         if res.returncode == 0:
-            diff_res = res
+            chosen_range = rev_range
+            names_res = res
             break
-    if diff_res is None:
+    if chosen_range is None or names_res is None:
         return None
 
+    changed_files = [p for p in names_res.stdout.split("\x00") if p]
     added_lines: dict[str, set[int]] = {}
-    current_file: str | None = None
-    for raw_line in diff_res.stdout.splitlines():
-        if raw_line.startswith("+++ "):
-            path_part = raw_line[4:].strip()
-            if path_part == "/dev/null":
-                current_file = None
-            else:
-                if path_part.startswith("b/"):
-                    path_part = path_part[2:]
-                current_file = path_part.replace("\\", "/")
-            continue
-        if current_file is None:
-            continue
-        hunk_match = _HUNK_HEADER_RE.match(raw_line)
-        if hunk_match:
-            start = int(hunk_match.group(1))
-            count = int(hunk_match.group(2)) if hunk_match.group(2) is not None else 1
-            if count > 0:
-                added_lines.setdefault(current_file, set()).update(range(start, start + count))
+    for rel_file in changed_files:
+        try:
+            diff_res = run_git(
+                target_path,
+                [
+                    "diff",
+                    "-U0",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--relative",
+                    "--no-renames",
+                    chosen_range,
+                    "--",
+                    rel_file,
+                ],
+                timeout=15,
+            )
+        except OSError:
+            return None
+        if diff_res.returncode != 0:
+            return None
+
+        norm_file = rel_file.replace("\\", "/")
+        for raw_line in diff_res.stdout.splitlines():
+            hunk_match = _HUNK_HEADER_RE.match(raw_line)
+            if hunk_match:
+                start = int(hunk_match.group(1))
+                count = int(hunk_match.group(2)) if hunk_match.group(2) is not None else 1
+                if count > 0:
+                    added_lines.setdefault(norm_file, set()).update(range(start, start + count))
     return added_lines
 
 

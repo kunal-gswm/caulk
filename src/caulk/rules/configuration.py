@@ -348,7 +348,7 @@ class DockerfileSecretExposureRule(Rule):
     _SENSITIVE_TARGETS = re.compile(
         r"""^\s*(?:COPY|ADD)\s+(?:[^\r\n]*?[\s/])?(?:"""
         r"""(?:id_rsa|id_ecdsa|id_ed25519)(?=$|[\s/])|"""
-        r"""(?:[a-z0-9_-]+)?\.env(?!\.(?:example|sample|template|test)(?=$|[\s/]))(?:\.[a-z0-9_-]+)*(?=$|[\s/])|"""
+        r"""[^\s/]*\.env(?!\.(?:example|sample|template|test)(?=$|[\s/]))(?:\.[a-z0-9_-]+)*(?=$|[\s/])|"""
         r"""(?:service-account[^\s/]*\.json|credentials\.json)(?=$|[\s/])"""
         r""")""",
         re.IGNORECASE,
