@@ -273,6 +273,9 @@ class ScanSummary:
     blobs_skipped_error: int = 0
     scan_scope: dict[str, Any] = field(default_factory=dict)
     refs_scanned: list[str] = field(default_factory=list)
+    active_excludes: list[str] = field(default_factory=list)
+    disabled_rules: list[str] = field(default_factory=list)
+    inline_suppressions: int = 0
     is_complete: bool = True
 
     def to_dict(self) -> dict[str, Any]:

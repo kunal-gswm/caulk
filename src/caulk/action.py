@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TextIO
 
@@ -22,6 +23,7 @@ from caulk.cli import (
     EXIT_SUCCESS_CLEAN,
     EXIT_USAGE_ERROR,
 )
+from caulk.git_exec import run_git
 from caulk.models import Severity
 from caulk.reporting.summary import generate_error_summary, generate_step_summary
 
@@ -160,6 +162,42 @@ def _fail_action(
     return exit_code
 
 
+def _resolve_trusted_config_args(
+    env: Mapping[str, str],
+    target_path: Path,
+    workspace: str | None,
+    runner_temp: str,
+) -> tuple[list[str], Path | None]:
+    """Resolve trusted configuration arguments for Action scans.
+
+    On pull requests, never auto-load .caulk.toml from the untrusted PR head:
+    prefer explicit INPUT_CONFIG, then the base branch's .caulk.toml, else --no-config.
+    """
+    raw_config = (env.get("INPUT_CONFIG") or "").strip()
+    if raw_config:
+        cfg_path = resolve_target_path(raw_config, workspace)
+        if not cfg_path.is_file():
+            raise FileNotFoundError(f"Trusted configuration file not found: {cfg_path}")
+        return ["--config", str(cfg_path)], None
+
+    event_name = (env.get("GITHUB_EVENT_NAME") or "").strip().lower()
+    base_ref = (env.get("GITHUB_BASE_REF") or "").strip()
+    if event_name in ("pull_request", "pull_request_target") or base_ref:
+        candidates = [f"origin/{base_ref}", base_ref] if base_ref else []
+        for ref in candidates:
+            try:
+                res = run_git(target_path, ["show", f"{ref}:.caulk.toml"], timeout=5)
+            except OSError:
+                continue
+            if res.returncode == 0 and res.stdout.strip():
+                temp_cfg = Path(runner_temp) / f"caulk-base-config-{uuid.uuid4().hex[:8]}.toml"
+                temp_cfg.write_text(res.stdout, encoding="utf-8")
+                return ["--config", str(temp_cfg)], temp_cfg
+        return ["--no-config"], None
+
+    return [], None
+
+
 def run_action(
     environ: dict[str, str] | None = None,
     stderr: TextIO | None = None,
@@ -214,8 +252,26 @@ def run_action(
             output_file,
         )
 
-    # 3. Determine Report Output Destination in Runner Temp
+    # 3. Resolve trusted config (block PR head .caulk.toml bypass)
     runner_temp = env.get("RUNNER_TEMP") or tempfile.gettempdir()
+    temp_base_config: Path | None = None
+    if not scan_history:
+        try:
+            config_args, temp_base_config = _resolve_trusted_config_args(
+                env, target_path, workspace, runner_temp
+            )
+        except Exception as err:
+            return _fail_action(
+                f"Configuration error: {err}",
+                EXIT_USAGE_ERROR,
+                err_stream,
+                summary_file,
+                output_file,
+            )
+    else:
+        config_args = []
+
+    # 4. Determine Report Output Destination in Runner Temp
     report_file = Path(runner_temp) / f"caulk-report-{uuid.uuid4().hex[:8]}.json"
 
     # 4. Resolve CLI Executable and build command
@@ -243,6 +299,7 @@ def run_action(
                 threshold.value,
                 "--output",
                 str(report_file),
+                *config_args,
             ]
         )
         if check_vulns:
@@ -262,6 +319,9 @@ def run_action(
             summary_file,
             output_file,
         )
+    finally:
+        if temp_base_config is not None:
+            temp_base_config.unlink(missing_ok=True)
 
     # 6. Process Scan Results
     if report_file.exists():

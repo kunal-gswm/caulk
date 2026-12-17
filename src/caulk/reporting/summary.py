@@ -164,6 +164,9 @@ def generate_step_summary(
     blobs_skipped_oversized = summary.get("blobs_skipped_oversized", 0)
     blobs_skipped_binary = summary.get("blobs_skipped_binary", 0)
     scan_scope = summary.get("scan_scope", {})
+    active_excludes = summary.get("active_excludes", [])
+    disabled_rules = summary.get("disabled_rules", [])
+    inline_suppressions = int(summary.get("inline_suppressions", 0))
     is_complete = bool(summary.get("is_complete", True))
     errors: list[str] = report_data.get("errors", [])
 
@@ -201,6 +204,13 @@ def generate_step_summary(
         inspected_str = " | ".join(inspected_parts)
     else:
         inspected_str = f"**Inspected:** {files_scanned} files | **Skipped:** {files_skipped} files"
+
+    excludes_md = ", ".join(str(x) for x in active_excludes) if active_excludes else "none"
+    disabled_md = ", ".join(str(x) for x in disabled_rules) if disabled_rules else "none"
+    inspected_str = (
+        f"{inspected_str} | **Active excludes:** {excludes_md} | "
+        f"**Disabled rules:** {disabled_md} | **Inline suppressions:** {inline_suppressions}"
+    )
 
     lines: list[str] = [
         "## Caulk Security Scan Report",

@@ -26,6 +26,10 @@ inputs:
     description: 'Supported Python version to use for running Caulk (3.11, 3.12, 3.13)'
     required: false
     default: '3.12'
+  config:
+    description: 'Path to trusted .caulk.toml configuration file (never auto-loads PR head .caulk.toml)'
+    required: false
+    default: ''
 
 outputs:
   scan-result:
@@ -103,8 +107,11 @@ runs:
         INPUT_CHECK_VULNS: ${{ inputs.check-vulns }}
         INPUT_SCAN_HISTORY: ${{ inputs.scan-history }}
         INPUT_PYTHON_VERSION: ${{ inputs.python-version }}
+        INPUT_CONFIG: ${{ inputs.config }}
         ACTION_PATH: ${{ github.action_path }}
         GITHUB_WORKSPACE: ${{ github.workspace }}
+        GITHUB_EVENT_NAME: ${{ github.event_name }}
+        GITHUB_BASE_REF: ${{ github.base_ref }}
         RUNNER_TEMP: ${{ runner.temp }}
       run: |
         python -m caulk.action

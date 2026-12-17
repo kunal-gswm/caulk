@@ -6,6 +6,7 @@ and unsafe deployment defaults.
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -45,10 +46,13 @@ class DebugModeRule(Rule):
     _FLASK_CONFIG_PATTERN = re.compile(r"""\bapp\.config\s*\[\s*['"]DEBUG['"]\s*\]\s*=\s*True\b""")
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
-        # Exclude test files
+        # Exclude test files by filename convention
         fname = Path(file.rel_path).name.lower()
         if "test" in fname or "fixture" in fname:
             return []
+
+        if file.rel_path.lower().endswith(".py"):
+            return self._scan_python_ast(file, context)
 
         findings: list[Finding] = []
         lines = context.get_lines(file)
@@ -85,6 +89,80 @@ class DebugModeRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=f"Flask config debug enabled: '{line_str}'",
+                    )
+                )
+
+        return findings
+
+    def _scan_python_ast(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
+        """Inspect Python AST so docstrings and string literals cannot trigger CFG001."""
+        tree = context.get_ast(file)
+        if tree is None:
+            return []
+
+        lines = context.get_lines(file)
+        findings: list[Finding] = []
+        seen_lines: set[int] = set()
+
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Constant)
+                and node.value.value is True
+            ):
+                line_num = node.lineno
+                if line_num in seen_lines:
+                    continue
+                line_str = lines[line_num - 1].strip() if 0 < line_num <= len(lines) else ""
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id == "DEBUG":
+                        seen_lines.add(line_num)
+                        findings.append(
+                            self.create_finding(
+                                file_path=file.rel_path,
+                                line_number=line_num,
+                                evidence=f"Hardcoded Django debug mode: '{line_str}'",
+                            )
+                        )
+                        break
+                    if (
+                        isinstance(target, ast.Subscript)
+                        and isinstance(target.value, ast.Attribute)
+                        and target.value.attr == "config"
+                        and isinstance(target.slice, ast.Constant)
+                        and target.slice.value == "DEBUG"
+                    ):
+                        seen_lines.add(line_num)
+                        findings.append(
+                            self.create_finding(
+                                file_path=file.rel_path,
+                                line_number=line_num,
+                                evidence=f"Flask config debug enabled: '{line_str}'",
+                            )
+                        )
+                        break
+
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "run"
+                and any(
+                    kw.arg == "debug"
+                    and isinstance(kw.value, ast.Constant)
+                    and kw.value.value is True
+                    for kw in node.keywords
+                )
+            ):
+                line_num = node.lineno
+                if line_num in seen_lines:
+                    continue
+                seen_lines.add(line_num)
+                line_str = lines[line_num - 1].strip() if 0 < line_num <= len(lines) else ""
+                findings.append(
+                    self.create_finding(
+                        file_path=file.rel_path,
+                        line_number=line_num,
+                        evidence=f"Flask server run with debug=True: '{line_str}'",
                     )
                 )
 
@@ -237,7 +315,11 @@ class DockerRootUserRule(Rule):
 
 
 class DockerfileSecretExposureRule(Rule):
-    """Detects sensitive files or credentials embedded in Dockerfile commands."""
+    """Detects sensitive files or credentials embedded in Dockerfile commands.
+
+    Non-secret template files (.env.example, .env.sample, .env.template, .env.test)
+    are intentionally excluded so example configurations can be copied safely.
+    """
 
     rule_id = "CFG004"
     title = "Sensitive Credential or Key Copied in Dockerfile"
@@ -263,7 +345,11 @@ class DockerfileSecretExposureRule(Rule):
     ]
 
     _SENSITIVE_TARGETS = re.compile(
-        r"""\b(?:COPY|ADD)\s+.*\b(?:id_rsa|id_ecdsa|id_ed25519|\.env|service-account.*\.json|credentials\.json)\b""",
+        r"""^\s*(?:COPY|ADD)\s+(?:[^\r\n]*?[\s/])?(?:"""
+        r"""(?:id_rsa|id_ecdsa|id_ed25519)(?=$|[\s/])|"""
+        r"""\.env(?!\.(?:example|sample|template|test)(?=$|[\s/]))(?:\.[a-z0-9_-]+)*(?=$|[\s/])|"""
+        r"""(?:service-account[^\s/]*\.json|credentials\.json)(?=$|[\s/])"""
+        r""")""",
         re.IGNORECASE,
     )
     _ENV_SECRET_PATTERN = re.compile(

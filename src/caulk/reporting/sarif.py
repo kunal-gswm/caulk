@@ -77,6 +77,11 @@ def generate_sarif_report(result: ScanResult, indent: int = 2) -> str:
         {
             "executionSuccessful": result.summary.is_complete,
             "toolExecutionNotifications": notifications,
+            "properties": {
+                "activeExcludes": list(result.summary.active_excludes),
+                "disabledRules": list(result.summary.disabled_rules),
+                "inlineSuppressions": result.summary.inline_suppressions,
+            },
         }
     ]
 

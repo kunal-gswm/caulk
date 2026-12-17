@@ -238,7 +238,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/threat-model.md](docs
 
 ## 10. Testing & Verification
 
-The repository test suite currently includes **293 tests** (`87%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
+The repository test suite currently includes **322 tests** (`88%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
 
 ```bash
 uv run pytest --cov=caulk --cov-report=term-missing
