@@ -666,8 +666,22 @@ class HardcodedCredentialAssignmentRule(Rule):
         return bool(has_alpha and len(value) >= 20 and len(set(value)) >= 8)
 
     @staticmethod
-    def _extract_ipynb_lines(raw_text: str) -> list[str]:
-        """Extract unescaped source lines from Jupyter notebook JSON cells."""
+    @staticmethod
+    def _iter_ipynb_text_lines(value: object) -> list[str]:
+        """Extract logical text lines from a notebook string or list-of-strings field."""
+        if isinstance(value, list):
+            extracted: list[str] = []
+            for item in value:
+                if isinstance(item, str):
+                    extracted.extend(item.rstrip("\r\n").splitlines() or [""])
+            return extracted
+        if isinstance(value, str):
+            return value.splitlines()
+        return []
+
+    @classmethod
+    def _extract_ipynb_lines(cls, raw_text: str) -> list[tuple[int, str]]:
+        """Extract (1-based raw line number, text) pairs from Jupyter notebook cells and outputs."""
         try:
             nb = json.loads(raw_text)
         except Exception:
@@ -677,15 +691,57 @@ class HardcodedCredentialAssignmentRule(Rule):
         cells = nb.get("cells")
         if not isinstance(cells, list):
             return []
-        extracted: list[str] = []
+
+        raw_lines = raw_text.splitlines()
+        extracted: list[tuple[int, str]] = []
+        cell_cursor = 0
+
+        def _locate_raw_line(logical_line: str, start_idx: int) -> int:
+            needle_ascii = json.dumps(logical_line)[1:-1]
+            needle_utf8 = json.dumps(logical_line, ensure_ascii=False)[1:-1]
+            for idx in range(start_idx, len(raw_lines)):
+                raw_line = raw_lines[idx]
+                if (
+                    (needle_ascii and needle_ascii in raw_line)
+                    or (needle_utf8 and needle_utf8 in raw_line)
+                    or (logical_line and logical_line in raw_line)
+                ):
+                    return idx
+            return start_idx
+
         for cell in cells:
             if not isinstance(cell, dict):
                 continue
-            src = cell.get("source")
-            if isinstance(src, list):
-                extracted.extend(line.rstrip("\r\n") for line in src if isinstance(line, str))
-            elif isinstance(src, str):
-                extracted.extend(src.splitlines())
+            sections: list[list[str]] = [cls._iter_ipynb_text_lines(cell.get("source"))]
+            outputs = cell.get("outputs")
+            if isinstance(outputs, list):
+                for output in outputs:
+                    if not isinstance(output, dict):
+                        continue
+                    text_lines = cls._iter_ipynb_text_lines(output.get("text"))
+                    if text_lines:
+                        sections.append(text_lines)
+                    data = output.get("data")
+                    if isinstance(data, dict):
+                        for mime_val in data.values():
+                            data_lines = cls._iter_ipynb_text_lines(mime_val)
+                            if data_lines:
+                                sections.append(data_lines)
+
+            max_idx = cell_cursor
+            for section_lines in sections:
+                sec_cursor = cell_cursor
+                for logical_line in section_lines:
+                    if logical_line.strip():
+                        found_idx = _locate_raw_line(logical_line, sec_cursor)
+                        sec_cursor = found_idx
+                        if found_idx > max_idx:
+                            max_idx = found_idx
+                        extracted.append((found_idx + 1, logical_line))
+                    else:
+                        extracted.append((sec_cursor + 1, logical_line))
+            cell_cursor = max_idx
+
         return extracted
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
@@ -707,10 +763,13 @@ class HardcodedCredentialAssignmentRule(Rule):
         )
 
         findings: list[Finding] = []
+        lines = context.get_lines(file)
         if ext == ".ipynb":
-            lines = self._extract_ipynb_lines(context.read_text(file)) or context.get_lines(file)
+            numbered_lines = self._extract_ipynb_lines(context.read_text(file)) or list(
+                enumerate(lines, start=1)
+            )
         else:
-            lines = context.get_lines(file)
+            numbered_lines = list(enumerate(lines, start=1))
         flagged_lines: set[int] = set()
         annotation_spans: list[tuple[int, int, int, int]] = []
 
@@ -786,7 +845,7 @@ class HardcodedCredentialAssignmentRule(Rule):
                     return True
             return False
 
-        for line_num, line in enumerate(lines, start=1):
+        for line_num, line in numbered_lines:
             if line_num in flagged_lines:
                 continue
             stripped = line.strip()
