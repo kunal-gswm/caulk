@@ -902,6 +902,37 @@ class SensitiveEnvFileRule(Rule):
             return "ignored"
         return "untracked"
 
+    @staticmethod
+    def _has_plausible_credential(text: str) -> bool:
+        """Return True if any assignment in text passes SEC007's credential plausibility check."""
+
+        def _is_env_cred_name(name: str) -> bool:
+            if is_sensitive_credential_name(name, include_generic=True):
+                return True
+            tokens = normalize_credential_tokens(name)
+            return bool(tokens and tokens[-1] == "pass")
+
+        for raw_line in text.splitlines():
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.startswith("export "):
+                stripped = stripped[7:].strip()
+            for match in HardcodedCredentialAssignmentRule._QUOTED_PATTERN.finditer(stripped):
+                var_name, value = match.group(2), match.group(4)
+                if _is_env_cred_name(
+                    var_name
+                ) and HardcodedCredentialAssignmentRule._is_plausible_secret(value, var_name):
+                    return True
+            match_unquoted = HardcodedCredentialAssignmentRule._UNQUOTED_PATTERN.search(stripped)
+            if match_unquoted:
+                var_name, value = match_unquoted.group(1), match_unquoted.group(2)
+                if _is_env_cred_name(
+                    var_name
+                ) and HardcodedCredentialAssignmentRule._is_plausible_secret(value, var_name):
+                    return True
+        return False
+
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         if not self.applies_to_file(file):
             return []
@@ -933,6 +964,8 @@ class SensitiveEnvFileRule(Rule):
         if git_status == "ignored":
             return []
         if git_status == "tracked":
+            if not self._has_plausible_credential(text):
+                return []
             return [
                 self.create_finding(
                     file_path=file.rel_path,
