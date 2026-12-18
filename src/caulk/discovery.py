@@ -141,6 +141,11 @@ def discover_project(
                             SkippedFile(rel_path=rel_d, reason="symlink_outside_root")
                         )
                         continue
+                    if not dir_path.exists():
+                        inventory.skipped.append(
+                            SkippedFile(rel_path=rel_d, reason="dangling_symlink")
+                        )
+                        continue
                 except (OSError, RuntimeError):
                     inventory.skipped.append(
                         SkippedFile(rel_path=rel_d, reason="unresolvable_symlink")
@@ -174,6 +179,11 @@ def discover_project(
                     if not resolved_f.is_relative_to(resolved_root):
                         inventory.skipped.append(
                             SkippedFile(rel_path=rel_f, reason="symlink_outside_root")
+                        )
+                        continue
+                    if not file_path.exists():
+                        inventory.skipped.append(
+                            SkippedFile(rel_path=rel_f, reason="dangling_symlink")
                         )
                         continue
                 except (OSError, RuntimeError):
