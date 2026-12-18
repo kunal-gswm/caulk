@@ -6,6 +6,7 @@ and report generation.
 
 from __future__ import annotations
 
+import fnmatch
 import io
 import re
 import time
@@ -334,7 +335,21 @@ class CaulkScanner:
         )
         for skip in inventory.skipped:
             if skip.reason.startswith(incomplete_prefixes):
-                errors.append(f"Skipped {skip.rel_path}: {skip.reason}")
+                norm_rel = skip.rel_path.replace("\\", "/")
+                if (
+                    skip.reason.startswith("file_too_large_")
+                    and self.config.skip_oversized_patterns
+                    and any(
+                        fnmatch.fnmatch(norm_rel, pat)
+                        or fnmatch.fnmatch(Path(norm_rel).name, pat)
+                        for pat in self.config.skip_oversized_patterns
+                    )
+                ):
+                    checks_not_performed.append(
+                        f"Skipped oversized file matching skip_oversized_patterns ({skip.rel_path}): {skip.reason}"
+                    )
+                else:
+                    errors.append(f"Skipped {skip.rel_path}: {skip.reason}")
 
         # 2. Prepare scan context
         context = ScanContext(inventory=inventory, config=self.config)
