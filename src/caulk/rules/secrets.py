@@ -579,7 +579,7 @@ class HardcodedCredentialAssignmentRule(Rule):
     ]
 
     _QUOTED_PATTERN = re.compile(
-        r"""(?:^|(?<=[^A-Za-z0-9_]))(["']?)([A-Za-z_][A-Za-z0-9_]*)\1\s*[:=]\s*(["'])([^"'\r\n]{12,})\3""",
+        r"""(?:^|(?<=[^A-Za-z0-9_]))(["']?)([A-Za-z_][A-Za-z0-9_]*)\1\s*[:=]\s*(["'])([^"'\r\n]{6,})\3""",
     )
     _UNQUOTED_PATTERN = re.compile(
         r"""(?:^|(?<=[\s{,;]))([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*([^\s'"#,}]+)(?:\s*(?:#.*)?)$""",
@@ -649,7 +649,7 @@ class HardcodedCredentialAssignmentRule(Rule):
             value
         ):
             return False
-        if len(set(lowered)) < 4:
+        if len(value) < 6 or len(set(lowered)) < 4:
             return False
 
         has_digit = any(c.isdigit() for c in value)
@@ -748,7 +748,7 @@ class HardcodedCredentialAssignmentRule(Rule):
                             isinstance(node.target, ast.Name)
                             and isinstance(node.value, ast.Constant)
                             and isinstance(node.value.value, str)
-                            and len(node.value.value) >= 12
+                            and len(node.value.value) >= 6
                         ):
                             var_name = node.target.id
                             value = node.value.value
@@ -764,6 +764,7 @@ class HardcodedCredentialAssignmentRule(Rule):
                                             file_path=file.rel_path,
                                             line_number=ln,
                                             evidence=f"Credential assignment '{var_name}': {masked_line}",
+                                            severity=Severity.MEDIUM if len(value) < 12 else None,
                                         )
                                     )
                     elif isinstance(node, ast.arg) and node.annotation is not None:
@@ -811,6 +812,7 @@ class HardcodedCredentialAssignmentRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=f"Credential assignment '{var_name}': {masked_line}",
+                        severity=Severity.MEDIUM if len(value) < 12 else None,
                     )
                 )
 
@@ -828,6 +830,7 @@ class HardcodedCredentialAssignmentRule(Rule):
                                 file_path=file.rel_path,
                                 line_number=line_num,
                                 evidence=f"Credential assignment '{var_name}': {masked_line}",
+                                severity=Severity.MEDIUM if len(value) < 12 else None,
                             )
                         )
 
