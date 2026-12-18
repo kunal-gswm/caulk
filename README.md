@@ -2,7 +2,7 @@
 
 **Deterministic, local-first security checker for source code, Git history, web endpoints, and server logs.**
 
-**Current release:** `v0.5.0` · [Repository](https://github.com/kunal-gswm/caulk) · [Releases](https://github.com/kunal-gswm/caulk/releases) · [PyPI](https://pypi.org/project/caulk-security/) · [Changelog](CHANGELOG.md)
+**Current release:** `v0.6.0` · [Repository](https://github.com/kunal-gswm/caulk) · [Releases](https://github.com/kunal-gswm/caulk/releases) · [PyPI](https://pypi.org/project/caulk-security/) · [Changelog](CHANGELOG.md)
 
 [![CI](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml/badge.svg)](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/caulk-security.svg)](https://pypi.org/project/caulk-security/)
@@ -43,7 +43,7 @@ Caulk combines six focused inspection capabilities in a single CLI (`caulk-secur
 | **Git History Scanner** | `caulk-security history scan <PATH>` | `SEC001`–`SEC008` | Commit attribution, deleted/replaced secret recovery, blob caching, shallow-clone fail-closed guard |
 | **Web Security Inspector** | `caulk-security web scan <URL>` | `WEB001`–`WEB022` | HTTPS/TLS cert & protocol checks, redirect chains, 7 security headers, cookies, mixed content, CORS, exposed files, `security.txt`, `robots.txt`, `.js.map` |
 | **Offline Log Analyzer** | `caulk-security logs analyze <FILE>` | `LOG001`–`LOG007` | Nginx & Apache access/error log parsing, traversal/SQLi probe indicators, unusual methods, scanner UAs, 4xx/5xx & auth-failure spikes |
-| **Reporting & CI** | `--format text\|json\|sarif` | — | Rich terminal cards, deterministic JSON, SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.5.0`), pre-commit hook |
+| **Reporting & CI** | `--format text\|json\|sarif` | — | Rich terminal cards, deterministic JSON, SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.6.0`), pre-commit hook |
 
 *\* `DEP003` is emitted only when `--check-vulns` (or `enable_advisories = true`) is explicitly enabled.*
 
@@ -141,7 +141,7 @@ Add Caulk to `.pre-commit-config.yaml` (hook defined in [.pre-commit-hooks.yaml]
 ```yaml
 repos:
   - repo: https://github.com/kunal-gswm/caulk
-    rev: v0.5.0
+    rev: v0.6.0
     hooks:
       - id: caulk-scan
 ```
@@ -203,7 +203,7 @@ jobs:
           fetch-depth: 0
 
       - name: Run Caulk Security Checker
-        uses: kunal-gswm/caulk@v0.5.0
+        uses: kunal-gswm/caulk@v0.6.0
         with:
           path: .
           severity-threshold: HIGH
@@ -240,7 +240,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/threat-model.md](docs
 
 ## 10. Testing & Verification
 
-The repository test suite currently includes **336 tests** (`88%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
+The repository test suite currently includes **348 tests** (`88%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
 
 ```bash
 uv run pytest --cov=caulk --cov-report=term-missing
@@ -255,8 +255,8 @@ uv run mypy src
 
 > **Beta Notice:** Caulk is currently in **beta**. While deterministic secret, SAST, and configuration checks detect real issues (such as hardcoded production API keys and fallback Django `SECRET_KEY` values), **rule precision on real-world repositories still has a high false-alarm rate**, particularly inside `tests/` fixtures, mock data, and local development configurations. Do not treat raw findings as an unreviewed CI gate without tuning `.caulk.toml` exclusions or reviewing `LOW`-confidence test-fixture findings.
 
-- **Real-world benchmark (14 Flask/FastAPI/Django apps on Windows; `searxng` skipped on Windows NTFS):**
-  - Raising `max_file_size_bytes` to `5 MB` and tightening `SEC002`/`SEC005`/`SEC006`/`SEC007`/`SAST001` filters improved complete scans from `7/14` (`main`) to `13/14`, reduced total findings from `409` to `269`, and reduced `HIGH`+`CRITICAL` findings from `360` to `178` while reducing total runtime (`959.3s` → `914.8s`). Of the `140` findings that disappeared between `main` and the branch, a random sample of `30` (`random.Random(42)`) was checked by hand and all `30` were false alarms.
+- **Real-world benchmark (14 Flask/FastAPI/Django apps on Windows; `searxng` verified complete on Linux):**
+  - Raising `max_file_size_bytes` to `5 MB` and tightening `SEC002`/`SEC005`/`SEC006`/`SEC007`/`SAST001` filters improved complete scans on Windows from `7/14` (`main`) to `13/14` (`mealie` remained incomplete due to AST syntax errors), reduced total findings from `409` to `269`, and reduced `HIGH`+`CRITICAL` findings from `360` to `178` while reducing total runtime (`959.3s` → `914.8s`). On `ubuntu-latest`, `searxng/searxng` (`8394d4f5bd83`) completed cleanly (`is_complete=True`, `9` findings in `7.35s`). Of the `140` findings that disappeared between `main` and the branch on Windows, a random sample of `30` (`random.Random(42)`) was checked by hand and all `30` were false alarms.
 - **5-repository rerun (`alerta`, `changedetection.io`, `litellm`, `flagsmith`, `taiga-back` — *not independent*, as these repos were used for rule tuning):**
   - Checked `68` `HIGH`/`CRITICAL` findings (all findings if `<= 20`, otherwise a random sample of `20` with `random.Random(42)`): `3` `CRITICAL` (`0` TP, `3` FA — `100.0%` FA), `65` `HIGH` (`1` TP, `63` FA, `1` unsure — `96.9%` FA), mostly driven by `SEC007` in `tests/` fixtures (`LOW` confidence) and `BerriAI/litellm` (`2,974` total findings, `436.9s`–`607.9s` runtime).
 - **Python AST SAST:** Intraprocedural only (with bounded in-module helper propagation); dynamic dispatch, cross-module call graphs, and `getattr`/`setattr` reflection are out of scope. Parameter-only SQL findings without traced user input are reported at `MEDIUM` severity.

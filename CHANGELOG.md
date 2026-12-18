@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [0.6.0] - Unreleased
+## [0.6.0] - 2026-12-18
 
 ### Breaking & Behavioral Changes
 - **PR Trusted Configuration:** Pull-request Action runs (`pull_request` / `pull_request_target` or `GITHUB_BASE_REF`) no longer auto-load `.caulk.toml` from the PR head for either `scan` or `scan-history`. Caulk uses an explicit external `config` input (rejecting any path inside the PR checkout after resolving symlinks), falls back to the base branch's `.caulk.toml`, or falls back to `--no-config` (built-in defaults).
