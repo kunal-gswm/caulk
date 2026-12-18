@@ -206,8 +206,8 @@ class AWSAccessKeyRule(Rule):
         for line_num, line in enumerate(lines, start=1):
             for match in self._PATTERN.finditer(line):
                 key = match.group(1)
-                # Suppress documented dummy/example keys and repeating characters
-                if key == "AKIAIOSFODNN7EXAMPLE" or key.endswith("EXAMPLE"):
+                # Suppress exact documented AWS example key and repeating characters
+                if key == "AKIAIOSFODNN7EXAMPLE":
                     continue
                 suffix = key[4:]
                 if len(set(suffix)) <= 1:
