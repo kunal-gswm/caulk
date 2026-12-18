@@ -92,7 +92,12 @@ def is_placeholder_string(value: str) -> bool:
     if val_lower in DUMMY_EXACT_VALUES:
         return True
 
-    if any(sub in val_lower for sub in DUMMY_SUBSTRINGS):
+    if any(
+        val_lower == sub
+        or val_lower.startswith((f"{sub}-", f"{sub}_"))
+        or val_lower.endswith((f"-{sub}", f"_{sub}"))
+        for sub in DUMMY_SUBSTRINGS
+    ):
         return True
 
     if val_lower.endswith("examplekey"):
