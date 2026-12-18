@@ -147,18 +147,49 @@ class PrivateKeyRule(Rule):
         r"-----BEGIN\s+(?:RSA|DSA|EC|OPENSSH|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY-----",
         re.IGNORECASE,
     )
+    _BODY_RE = re.compile(r"[A-Za-z0-9+/=]{16,}")
+
+    @classmethod
+    def _has_pem_body(cls, lines: list[str], header_idx: int, match_end: int) -> bool:
+        """Return True when a PEM header is followed by actual base64-like key material."""
+        trailing = lines[header_idx][match_end:].strip().strip("'\"`")
+        if trailing:
+            # Handle inline escaped PEMs like "-----BEGIN PRIVATE KEY-----\nMIIE..."
+            inline_part = trailing.replace("\\n", " ").replace("\\r", " ")
+            for token in inline_part.split():
+                if token.startswith("-----END"):
+                    return False
+                if cls._BODY_RE.search(token):
+                    return True
+            if trailing.endswith(("'", '"', "`")):
+                return False
+
+        for next_line in lines[header_idx + 1 : header_idx + 12]:
+            stripped = next_line.strip().lstrip("#").strip()
+            if not stripped:
+                continue
+            if stripped.startswith("-----END"):
+                return False
+            if stripped.startswith(("Proc-Type:", "DEK-Info:", "Version:", "Comment:")):
+                continue
+            if stripped in ("...", "...=", '"""', "'''"):
+                return False
+            return bool(cls._BODY_RE.search(stripped))
+        return False
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         findings: list[Finding] = []
         lines = context.get_lines(file)
 
-        for line_num, line in enumerate(lines, start=1):
+        for idx, line in enumerate(lines):
+            line_num = idx + 1
             line_str = line.strip()
             # Skip regex definitions or string pattern constants
             if "re.compile" in line_str or "[A-Z" in line_str or "_PATTERN" in line_str:
                 continue
 
-            if self._PATTERN.search(line):
+            match = self._PATTERN.search(line)
+            if match and self._has_pem_body(lines, idx, match.end()):
                 findings.append(
                     self.create_finding(
                         file_path=file.rel_path,
@@ -441,6 +472,7 @@ class DatabaseConnectionStringRule(Rule):
         lines = context.get_lines(file)
 
         for line_num, line in enumerate(lines, start=1):
+            is_commented = line.strip().startswith("#")
             for match in self._PATTERN.finditer(line):
                 raw_match = match.group(0)
                 user = match.group(2)
@@ -457,6 +489,23 @@ class DatabaseConnectionStringRule(Rule):
                 if any(dummy in raw_match.lower() for dummy in DUMMY_CONNECTION_PATTERNS):
                     continue
                 host_only = self._extract_host_only(host)
+                user_low = user.lower()
+                pass_low = password.lower()
+                if (
+                    user_low in ("username", "user")
+                    and pass_low in ("password", "pass", "pwd")
+                    and (
+                        host_only in ("host", "hostname", "dbhost", "example.com")
+                        or (user_low == "username" and pass_low == "password")
+                    )
+                ):
+                    continue
+                if (user_low.startswith("dummy") and pass_low.startswith("dummy")) or pass_low in (
+                    "dummypassword",
+                    "dummy_password",
+                    "dummy-password",
+                ):
+                    continue
                 if host_only in (
                     "localhost",
                     "127.0.0.1",
@@ -494,6 +543,7 @@ class DatabaseConnectionStringRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=masked_evidence,
+                        severity=Severity.LOW if is_commented else None,
                     )
                 )
 
@@ -546,6 +596,7 @@ class HardcodedCredentialAssignmentRule(Rule):
     _ROUTE_PATH_RE = re.compile(r"^(?:[A-Za-z0-9_.:-]+/)+[A-Za-z0-9_.:-]*/?$")
     _OS_ENVIRON_REF_RE = re.compile(r"^os\.environ/[A-Z][A-Z0-9_]*$")
     _UPPER_CONST_RE = re.compile(r"^[A-Z][A-Z0-9_]+$")
+    _LOWER_CONST_RE = re.compile(r"^[a-z][a-z0-9_]+$")
     _PASSWORD_HASH_PREFIXES = (
         "pbkdf2_",
         "argon2$",
@@ -570,14 +621,17 @@ class HardcodedCredentialAssignmentRule(Rule):
             return False
         if lowered.startswith(("http://", "https://", "/", "./", "../", "$", "${", "{{", "<")):
             return False
+        if "$$" in value or ("${" in value and "}" in value):
+            return False
         if cls._OS_ENVIRON_REF_RE.match(value):
             return False
-        if (
-            var_name
-            and cls._UPPER_CONST_RE.match(value)
-            and normalize_credential_tokens(value) == normalize_credential_tokens(var_name)
-        ):
-            return False
+        if var_name and (cls._UPPER_CONST_RE.match(value) or cls._LOWER_CONST_RE.match(value)):
+            norm_val = normalize_credential_tokens(value)
+            effective_var = var_name[4:] if var_name.upper().startswith("ENV_") else var_name
+            if norm_val == normalize_credential_tokens(var_name) or (
+                effective_var != var_name and norm_val == normalize_credential_tokens(effective_var)
+            ):
+                return False
         if lowered.startswith(cls._PASSWORD_HASH_PREFIXES):
             return False
         # Dotted Python/config paths without digits (e.g. audio.tts.openai.api_key, allauth.account.forms.ChangePasswordForm)
@@ -844,6 +898,37 @@ class SensitiveEnvFileRule(Rule):
             return "ignored"
         return "untracked"
 
+    @staticmethod
+    def _has_plausible_credential(text: str) -> bool:
+        """Return True if any assignment in text passes SEC007's credential plausibility check."""
+
+        def _is_env_cred_name(name: str) -> bool:
+            if is_sensitive_credential_name(name, include_generic=True):
+                return True
+            tokens = normalize_credential_tokens(name)
+            return bool(tokens and tokens[-1] == "pass")
+
+        for raw_line in text.splitlines():
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.startswith("export "):
+                stripped = stripped[7:].strip()
+            for match in HardcodedCredentialAssignmentRule._QUOTED_PATTERN.finditer(stripped):
+                var_name, value = match.group(2), match.group(4)
+                if _is_env_cred_name(
+                    var_name
+                ) and HardcodedCredentialAssignmentRule._is_plausible_secret(value, var_name):
+                    return True
+            match_unquoted = HardcodedCredentialAssignmentRule._UNQUOTED_PATTERN.search(stripped)
+            if match_unquoted:
+                var_name, value = match_unquoted.group(1), match_unquoted.group(2)
+                if _is_env_cred_name(
+                    var_name
+                ) and HardcodedCredentialAssignmentRule._is_plausible_secret(value, var_name):
+                    return True
+        return False
+
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         if not self.applies_to_file(file):
             return []
@@ -875,6 +960,8 @@ class SensitiveEnvFileRule(Rule):
         if git_status == "ignored":
             return []
         if git_status == "tracked":
+            if not self._has_plausible_credential(text):
+                return []
             return [
                 self.create_finding(
                     file_path=file.rel_path,

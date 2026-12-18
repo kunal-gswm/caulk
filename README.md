@@ -267,6 +267,12 @@ uv run mypy src
 - **Web crawling:** Unauthenticated, read-only, same-origin, and bounded by `--max-pages` / `--max-depth`.
 - **Log analysis:** Pattern-based suspicious indicators only; log lines alone cannot confirm whether an attack succeeded.
 - **False positives & negatives:** Deterministic rules can still flag test fixtures or miss obfuscated patterns. See [docs/detection-coverage.md](docs/detection-coverage.md).
+- **Non-production secret path calibration (`SEC001`, `SEC006`, `SEC007`, `SEC008`):** Findings are still reported (never excluded) and downgraded centrally in `src/caulk/scanner.py` (`adjust_finding_severity_and_confidence`) to `LOW` severity and `LOW` confidence when the relative path matches:
+  - **Tests & fixtures:** path segments `test`, `tests`, `testing`, `__tests__`, `spec`, `specs`, `fixture`, `fixtures`, `e2e`, `loadtests`, `visual-tests`, `testdata`, `test_data`, `test_project`, `test_projects`, `tests_*` directories; filenames starting with `test_` / `test-` or ending with `_test.py`, `_tests.py`, `_testing.py`, `_test.go`, `_test.php`, `_tests.php`, `.tavern.yml`, `.tavern.yaml`, `.spec.ts`, `.spec.js`, `.test.ts`, `.test.js`.
+  - **Examples & samples:** path segments `example`, `examples`, `sample`, `samples`; filenames containing `.example.` / `.sample.` or ending with `_example.*` / `_sample.*`.
+  - **Documentation:** path segments `doc`, `docs`, `documentation`; `.md`, `.rst`, `.mdx` files.
+  - **CI & compose:** path segments `.github`, `.gitlab`, `.circleci`, `.ci`, `.devcontainer`, `ci` (directory); `.gitlab-ci.yml`, `*-ci.ini`, `*-ci.yml`, `*-ci.yaml`, `*.ci.yml`, `*.ci.yaml`; `docker-compose*`, `compose.*`, `*.compose.*`.
+  - **Non-production `.env` files:** `.env.dev`, `.env.dev.*`, `.env.example`, `.env.example.*`, `.env.sample`, `.env.template`, `.env.test` (`.env` and `.env.production` remain unchanged).
 - **Oversized `%PDF-` / `%!PS-Adobe-` files:** A file larger than the `5 MB` size limit that begins with `%PDF-` or `%!PS-Adobe-` is skipped as binary without marking the scan incomplete, so padding a file past `5 MB` behind those headers could hide content from working-tree scans.
 
 ---

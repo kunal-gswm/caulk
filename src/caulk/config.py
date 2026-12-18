@@ -90,6 +90,7 @@ class CaulkConfig:
     max_file_size_bytes: int = 5 * 1024 * 1024  # 5 MB
     max_directory_depth: int = 30
     exclude_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDED_PATTERNS))
+    skip_oversized_patterns: list[str] = field(default_factory=list)
     enable_advisories: bool = False
     disabled_rules: set[str] = field(default_factory=set)
     config_file_path: Path | None = None
@@ -153,6 +154,15 @@ class CaulkConfig:
             if isinstance(pattern, str) and pattern.strip():
                 combined_excludes.append(pattern.strip())
 
+        raw_skip_oversized = scanner_data.get("skip_oversized_patterns", [])
+        if not isinstance(raw_skip_oversized, list):
+            raise ValueError("scanner.skip_oversized_patterns must be a list of string patterns")
+        skip_oversized_patterns = [
+            pattern.strip()
+            for pattern in raw_skip_oversized
+            if isinstance(pattern, str) and pattern.strip()
+        ]
+
         # Parse network setting
         enable_advisories = bool(network_data.get("enable_advisories", False))
 
@@ -167,6 +177,7 @@ class CaulkConfig:
             max_file_size_bytes=max_size,
             max_directory_depth=max_depth,
             exclude_patterns=combined_excludes,
+            skip_oversized_patterns=skip_oversized_patterns,
             enable_advisories=enable_advisories,
             disabled_rules=disabled_set,
             config_file_path=config_file_path,

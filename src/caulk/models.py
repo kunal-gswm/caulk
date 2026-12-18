@@ -276,6 +276,7 @@ class ScanSummary:
     active_excludes: list[str] = field(default_factory=list)
     disabled_rules: list[str] = field(default_factory=list)
     inline_suppressions: int = 0
+    downgraded_by_path: dict[str, int] = field(default_factory=dict)
     is_complete: bool = True
 
     def to_dict(self) -> dict[str, Any]:

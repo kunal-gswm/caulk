@@ -6,6 +6,7 @@ and report generation.
 
 from __future__ import annotations
 
+import fnmatch
 import io
 import re
 import time
@@ -32,6 +33,48 @@ _TEST_FIXTURE_DIRS = frozenset(
     {"test", "tests", "testing", "__tests__", "spec", "specs", "fixture", "fixtures"}
 )
 
+_NON_PROD_SECRET_RULE_IDS = frozenset({"SEC001", "SEC006", "SEC007", "SEC008"})
+_NON_PROD_SECRET_DIRS = frozenset(
+    {
+        "test",
+        "tests",
+        "testing",
+        "__tests__",
+        "spec",
+        "specs",
+        "fixture",
+        "fixtures",
+        "e2e",
+        "loadtests",
+        "visual-tests",
+        "testdata",
+        "test_data",
+        "test_project",
+        "test_projects",
+        "example",
+        "examples",
+        "sample",
+        "samples",
+        "doc",
+        "docs",
+        "documentation",
+        ".github",
+        ".gitlab",
+        ".circleci",
+        ".ci",
+        ".devcontainer",
+    }
+)
+_NON_PROD_ENV_NAMES = frozenset(
+    {
+        ".env.dev",
+        ".env.example",
+        ".env.sample",
+        ".env.template",
+        ".env.test",
+    }
+)
+
 
 def _is_test_fixture_path(rel_path: str) -> bool:
     """Return True if rel_path resides in a test or fixture path."""
@@ -42,6 +85,79 @@ def _is_test_fixture_path(rel_path: str) -> bool:
         or part.endswith(("_test.py", "_tests.py"))
         for part in parts
     )
+
+
+def is_non_production_secret_path(rel_path: str) -> bool:
+    """Return True if rel_path is in a test, fixture, example, sample, docs, CI, compose, or dev/example env path."""
+    parts = [p.lower() for p in Path(rel_path).parts]
+    if not parts:
+        return False
+    dirs, name = parts[:-1], parts[-1]
+
+    if any(part in _NON_PROD_SECRET_DIRS for part in parts):
+        return True
+    if "ci" in dirs or any(d.startswith("tests_") for d in dirs):
+        return True
+
+    # Test / fixture / example / sample filename conventions
+    if name.startswith(("test_", "test-")) or name.endswith(
+        (
+            "_test.py",
+            "_tests.py",
+            "_testing.py",
+            "_test.go",
+            "_test.php",
+            "_tests.php",
+            ".tavern.yml",
+            ".tavern.yaml",
+            ".spec.ts",
+            ".spec.js",
+            ".test.ts",
+            ".test.js",
+        )
+    ):
+        return True
+    if ".example." in name or ".sample." in name or "_example." in name or "_sample." in name:
+        return True
+
+    # Documentation files
+    if name.endswith((".md", ".rst", ".mdx")):
+        return True
+
+    # CI and compose files
+    if name == ".gitlab-ci.yml" or name.endswith(
+        ("-ci.ini", "-ci.yml", "-ci.yaml", ".ci.yml", ".ci.yaml")
+    ):
+        return True
+    if name.startswith(("docker-compose", "compose.")) or ".compose." in name:
+        return True
+
+    # Non-production .env files (.env.dev, .env.example, etc.)
+    return (
+        name in _NON_PROD_ENV_NAMES
+        or name.startswith(".env.dev.")
+        or name.startswith(".env.example.")
+    )
+
+
+def adjust_finding_severity_and_confidence(finding: Finding) -> tuple[Severity, Confidence]:
+    """Centralized path-based severity and confidence calibration."""
+    adj_severity = finding.severity
+    adj_confidence = finding.confidence
+
+    if _is_test_fixture_path(finding.file_path):
+        adj_confidence = Confidence.LOW
+        if finding.category == FindingCategory.CONFIGURATION and adj_severity > Severity.LOW:
+            adj_severity = Severity.LOW
+
+    if finding.rule_id in _NON_PROD_SECRET_RULE_IDS and is_non_production_secret_path(
+        finding.file_path
+    ):
+        adj_confidence = Confidence.LOW
+        if adj_severity > Severity.LOW:
+            adj_severity = Severity.LOW
+
+    return adj_severity, adj_confidence
 
 
 def _extract_ignored_ids(match: re.Match[str]) -> set[str]:
@@ -221,7 +337,20 @@ class CaulkScanner:
         )
         for skip in inventory.skipped:
             if skip.reason.startswith(incomplete_prefixes):
-                errors.append(f"Skipped {skip.rel_path}: {skip.reason}")
+                norm_rel = skip.rel_path.replace("\\", "/")
+                if (
+                    skip.reason.startswith("file_too_large_")
+                    and self.config.skip_oversized_patterns
+                    and any(
+                        fnmatch.fnmatch(norm_rel, pat) or fnmatch.fnmatch(Path(norm_rel).name, pat)
+                        for pat in self.config.skip_oversized_patterns
+                    )
+                ):
+                    checks_not_performed.append(
+                        f"Skipped oversized file matching skip_oversized_patterns ({skip.rel_path}): {skip.reason}"
+                    )
+                else:
+                    errors.append(f"Skipped {skip.rel_path}: {skip.reason}")
 
         # 2. Prepare scan context
         context = ScanContext(inventory=inventory, config=self.config)
@@ -310,14 +439,12 @@ class CaulkScanner:
 
         # 8. Sanitize and redact all evidence
         sanitized_findings: list[Finding] = []
+        downgraded_fingerprints: set[str] = set()
         for f in active_raw_findings:
             cleaned_evidence = sanitize_evidence(f.evidence)
-            adj_severity = f.severity
-            adj_confidence = f.confidence
-            if _is_test_fixture_path(f.file_path):
-                adj_confidence = Confidence.LOW
-                if f.category == FindingCategory.CONFIGURATION and f.severity > Severity.LOW:
-                    adj_severity = Severity.LOW
+            adj_severity, adj_confidence = adjust_finding_severity_and_confidence(f)
+            if adj_severity < f.severity:
+                downgraded_fingerprints.add(f.fingerprint)
             # Recreate with cleaned evidence to ensure no leaks
             cleaned_finding = Finding(
                 rule_id=f.rule_id,
@@ -367,8 +494,11 @@ class CaulkScanner:
             Severity.LOW.value: 0,
             Severity.INFO.value: 0,
         }
+        downgraded_by_path: dict[str, int] = {}
         for f in sorted_findings:
             sev_counts[f.severity.value] += 1
+            if f.fingerprint in downgraded_fingerprints:
+                downgraded_by_path[f.rule_id] = downgraded_by_path.get(f.rule_id, 0) + 1
 
         summary = ScanSummary(
             targets_scanned=1,
@@ -382,6 +512,7 @@ class CaulkScanner:
             active_excludes=list(self.config.exclude_patterns),
             disabled_rules=sorted(self.config.disabled_rules),
             inline_suppressions=inline_suppressions,
+            downgraded_by_path=dict(sorted(downgraded_by_path.items())),
             is_complete=not bool(errors),
         )
 
