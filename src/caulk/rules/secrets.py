@@ -92,7 +92,12 @@ def is_placeholder_string(value: str) -> bool:
     if val_lower in DUMMY_EXACT_VALUES:
         return True
 
-    if any(sub in val_lower for sub in DUMMY_SUBSTRINGS):
+    if any(
+        val_lower == sub
+        or val_lower.startswith((f"{sub}-", f"{sub}_"))
+        or val_lower.endswith((f"-{sub}", f"_{sub}"))
+        for sub in DUMMY_SUBSTRINGS
+    ):
         return True
 
     if val_lower.endswith("examplekey"):
@@ -201,8 +206,8 @@ class AWSAccessKeyRule(Rule):
         for line_num, line in enumerate(lines, start=1):
             for match in self._PATTERN.finditer(line):
                 key = match.group(1)
-                # Suppress documented dummy/example keys and repeating characters
-                if key == "AKIAIOSFODNN7EXAMPLE" or key.endswith("EXAMPLE"):
+                # Suppress exact documented AWS example key and repeating characters
+                if key == "AKIAIOSFODNN7EXAMPLE":
                     continue
                 suffix = key[4:]
                 if len(set(suffix)) <= 1:
