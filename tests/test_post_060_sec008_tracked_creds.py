@@ -30,7 +30,9 @@ def test_sec008_reports_tracked_env_only_with_plausible_credential(tmp_path: Pat
         "API_KEY=tracked_env_secret_998877\n",
         encoding="utf-8",
     )
-    subprocess.run(["git", "add", ".env", "prod/.env"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "add", ".env", "prod/.env"], cwd=tmp_path, check=True, capture_output=True
+    )
     subprocess.run(["git", "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
 
     res = CaulkScanner().scan(tmp_path)

@@ -340,8 +340,7 @@ class CaulkScanner:
                     skip.reason.startswith("file_too_large_")
                     and self.config.skip_oversized_patterns
                     and any(
-                        fnmatch.fnmatch(norm_rel, pat)
-                        or fnmatch.fnmatch(Path(norm_rel).name, pat)
+                        fnmatch.fnmatch(norm_rel, pat) or fnmatch.fnmatch(Path(norm_rel).name, pat)
                         for pat in self.config.skip_oversized_patterns
                     )
                 ):

@@ -174,9 +174,7 @@ class PrivateKeyRule(Rule):
                 continue
             if stripped in ("...", "...=", '"""', "'''"):
                 return False
-            if cls._BODY_RE.search(stripped):
-                return True
-            return False
+            return bool(cls._BODY_RE.search(stripped))
         return False
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
@@ -632,8 +630,7 @@ class HardcodedCredentialAssignmentRule(Rule):
             norm_val = normalize_credential_tokens(value)
             effective_var = var_name[4:] if var_name.upper().startswith("ENV_") else var_name
             if norm_val == normalize_credential_tokens(var_name) or (
-                effective_var != var_name
-                and norm_val == normalize_credential_tokens(effective_var)
+                effective_var != var_name and norm_val == normalize_credential_tokens(effective_var)
             ):
                 return False
         if lowered.startswith(cls._PASSWORD_HASH_PREFIXES):
