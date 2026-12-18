@@ -15,7 +15,7 @@ def test_sec007_ignores_return_annotations_raw_strings_and_pyi_stubs(tmp_path: P
                 "from typing import Annotated",
                 'def get_key() -> "api_key: MasterAPIKey":',
                 "    pass",
-                'def get_annotated() -> Annotated[str, "api_key=\'MasterAPIKey\'"]:',
+                "def get_annotated() -> Annotated[str, \"api_key='MasterAPIKey'\"]:",
                 "    pass",
                 'def check(master_api_key: r"MasterAPIKey") -> "SecretTypeName":',
                 "    pass",

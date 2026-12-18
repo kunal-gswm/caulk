@@ -649,7 +649,9 @@ class HardcodedCredentialAssignmentRule(Rule):
                                 sub.lineno,
                                 sub.col_offset,
                                 sub.end_lineno or sub.lineno,
-                                sub.end_col_offset if sub.end_col_offset is not None else sub.col_offset,
+                                sub.end_col_offset
+                                if sub.end_col_offset is not None
+                                else sub.col_offset,
                             )
                         )
 

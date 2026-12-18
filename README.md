@@ -240,7 +240,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/threat-model.md](docs
 
 ## 10. Testing & Verification
 
-The repository test suite currently includes **348 tests** (`88%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
+The repository test suite currently includes **352 tests** (`88%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
 
 ```bash
 uv run pytest --cov=caulk --cov-report=term-missing
@@ -259,6 +259,8 @@ uv run mypy src
   - Raising `max_file_size_bytes` to `5 MB` and tightening `SEC002`/`SEC005`/`SEC006`/`SEC007`/`SAST001` filters improved complete scans on Windows from `7/14` (`main`) to `13/14` (`mealie` remained incomplete due to AST syntax errors; `searxng` could not check out on Windows NTFS), reduced total findings across those 14 repos from `409` to `269`, and reduced `HIGH`+`CRITICAL` findings from `360` to `178` while reducing total runtime (`959.3s` → `914.8s`). On `ubuntu-latest`, `14/15` repos completed cleanly (`is_complete=True`), including `searxng/searxng` (`8394d4f5bd83`: `9` findings in `7.35s`) and `doccano/doccano` (`36aa6abaf41f257de4e2c5ccee837f2795eaf3a4`: `4` findings in `1.66s`, `764` files), while `mealie-recipes/mealie` (`72f18bc28919`) remained `is_complete=False` due to `10` Python AST syntax errors. Of the `140` findings that disappeared between `main` and the branch on Windows, a random sample of `30` (`random.Random(42)`) was checked by hand and all `30` were false alarms.
 - **5-repository rerun (`alerta`, `changedetection.io`, `litellm`, `flagsmith`, `taiga-back` — *not independent*, as these repos were used for rule tuning):**
   - Checked `68` `HIGH`/`CRITICAL` findings (all findings if `<= 20`, otherwise a random sample of `20` with `random.Random(42)`): `3` `CRITICAL` (`0` TP, `3` FA — `100.0%` FA), `65` `HIGH` (`1` TP, `63` FA, `1` unsure — `96.9%` FA), mostly driven by `SEC007` in `tests/` fixtures (`LOW` confidence) and `BerriAI/litellm` (`2,974` total findings, `436.9s`–`607.9s` runtime).
+- **10-repository independent holdout (`eval/holdout.md`: 4 Flask, 3 FastAPI, 3 Django on `ubuntu-latest`):**
+  - `7/10` scans completed (`is_complete=True`; `ckan` failed AST parsing on cookiecutter `{{...}}` templates, `chroma` and `netbox` skipped `> 5 MB` files). Total findings were unchanged (`373` on `v0.6.0` and `373` on `fix/post-0.6.0`, `0` disappeared) while total runtime dropped `28.9%` (`127.35s` → `90.55s`). Checking up to `20` `HIGH`/`CRITICAL` findings per repo (`random.Random(42)`, `121` total) yielded `2` true positives (`SAST004` `yaml.FullLoader`), `118` false alarms (`97.5%` FA), and `1` unsure (`SEC007` `98.9%` FA, `90/91`, driven by `tests/` and CI/compose fixtures).
 - **Python AST SAST:** Intraprocedural only (with bounded in-module helper propagation); cross-file taint tracing, cross-module call graphs, dynamic dispatch, and `getattr`/`setattr` reflection are out of scope. Parameter-only SQL findings without traced user input are reported at `MEDIUM` severity.
 - **Dependency advisories:** Disabled by default (`--check-vulns` required for `DEP003`); availability depends on `api.osv.dev`.
 - **Legacy TLS probing (`WEB005`):** Probing `TLSv1` / `TLSv1.1` depends on whether the host's OpenSSL build permits legacy client handshakes.
