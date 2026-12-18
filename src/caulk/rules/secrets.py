@@ -494,6 +494,23 @@ class DatabaseConnectionStringRule(Rule):
                 if any(dummy in raw_match.lower() for dummy in DUMMY_CONNECTION_PATTERNS):
                     continue
                 host_only = self._extract_host_only(host)
+                user_low = user.lower()
+                pass_low = password.lower()
+                if (
+                    user_low in ("username", "user")
+                    and pass_low in ("password", "pass", "pwd")
+                    and (
+                        host_only in ("host", "hostname", "dbhost", "example.com")
+                        or (user_low == "username" and pass_low == "password")
+                    )
+                ):
+                    continue
+                if (user_low.startswith("dummy") and pass_low.startswith("dummy")) or pass_low in (
+                    "dummypassword",
+                    "dummy_password",
+                    "dummy-password",
+                ):
+                    continue
                 if host_only in (
                     "localhost",
                     "127.0.0.1",
