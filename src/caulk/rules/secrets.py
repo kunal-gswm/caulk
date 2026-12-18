@@ -849,7 +849,12 @@ class HardcodedCredentialAssignmentRule(Rule):
             if line_num in flagged_lines:
                 continue
             stripped = line.strip()
-            if stripped.startswith("#"):
+            if (
+                stripped.startswith("#")
+                or stripped.startswith(">>>")
+                or stripped == "..."
+                or stripped.startswith("... ")
+            ):
                 continue
 
             matched = False
