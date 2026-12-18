@@ -186,6 +186,8 @@ class PrivateKeyRule(Rule):
         for idx, line in enumerate(lines):
             line_num = idx + 1
             line_str = line.strip()
+            if line_str.startswith("#"):
+                continue
             # Skip regex definitions or string pattern constants
             if "re.compile" in line_str or "[A-Z" in line_str or "_PATTERN" in line_str:
                 continue
@@ -474,6 +476,8 @@ class DatabaseConnectionStringRule(Rule):
         lines = context.get_lines(file)
 
         for line_num, line in enumerate(lines, start=1):
+            if line.strip().startswith("#"):
+                continue
             for match in self._PATTERN.finditer(line):
                 raw_match = match.group(0)
                 user = match.group(2)
