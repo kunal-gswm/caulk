@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from caulk.models import Severity
 from caulk.scanner import CaulkScanner
 
 
@@ -37,3 +38,25 @@ def test_sec001_flags_commented_pem_with_real_body_and_ignores_placeholder(tmp_p
     res = CaulkScanner().scan(tmp_path)
     sec001 = [f for f in res.findings if f.rule_id == "SEC001"]
     assert [(f.file_path, f.line_number) for f in sec001] == [("real_commented.yaml", 2)]
+
+
+def test_sec006_reports_commented_lines_at_low_unless_placeholder(tmp_path: Path) -> None:
+    """SEC006 must report non-placeholder commented DB URIs at LOW and keep active lines HIGH."""
+    (tmp_path / "db.yaml").write_text(
+        "\n".join(
+            [
+                '# E.g.: "mysql://admin:RealPass99@zenml-mysql:3306/database"',
+                "# template: postgres://USERNAME:PASSWORD@HOST/DBNAME",
+                'url: "mysql://admin:RealPass99@zenml-mysql:3306/database"',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    res = CaulkScanner().scan(tmp_path)
+    sec006 = [f for f in res.findings if f.rule_id == "SEC006"]
+    assert sorted((f.line_number, f.severity) for f in sec006) == [
+        (1, Severity.LOW),
+        (3, Severity.HIGH),
+    ]

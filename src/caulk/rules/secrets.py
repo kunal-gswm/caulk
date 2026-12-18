@@ -472,8 +472,7 @@ class DatabaseConnectionStringRule(Rule):
         lines = context.get_lines(file)
 
         for line_num, line in enumerate(lines, start=1):
-            if line.strip().startswith("#"):
-                continue
+            is_commented = line.strip().startswith("#")
             for match in self._PATTERN.finditer(line):
                 raw_match = match.group(0)
                 user = match.group(2)
@@ -544,6 +543,7 @@ class DatabaseConnectionStringRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=masked_evidence,
+                        severity=Severity.LOW if is_commented else None,
                     )
                 )
 
