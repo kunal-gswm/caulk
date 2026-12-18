@@ -32,9 +32,7 @@ _TEST_FIXTURE_DIRS = frozenset(
     {"test", "tests", "testing", "__tests__", "spec", "specs", "fixture", "fixtures"}
 )
 
-_NON_PROD_SECRET_RULE_IDS = frozenset(
-    {"SEC001", "SEC002", "SEC005", "SEC006", "SEC007", "SEC008"}
-)
+_NON_PROD_SECRET_RULE_IDS = frozenset({"SEC001", "SEC002", "SEC005", "SEC006", "SEC007", "SEC008"})
 _NON_PROD_SECRET_DIRS = frozenset(
     {
         "test",
@@ -132,7 +130,11 @@ def is_non_production_secret_path(rel_path: str) -> bool:
         return True
 
     # Non-production .env files (.env.dev, .env.example, etc.)
-    return name in _NON_PROD_ENV_NAMES or name.startswith(".env.dev.") or name.startswith(".env.example.")
+    return (
+        name in _NON_PROD_ENV_NAMES
+        or name.startswith(".env.dev.")
+        or name.startswith(".env.example.")
+    )
 
 
 def adjust_finding_severity_and_confidence(finding: Finding) -> tuple[Severity, Confidence]:
