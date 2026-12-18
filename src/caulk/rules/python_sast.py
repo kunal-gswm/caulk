@@ -1549,7 +1549,7 @@ class PythonASTSecurityAnalyzer:
             return
 
         method = call.func.attr
-        if method not in ("execute", "executemany", "executescript", "raw"):
+        if method not in ("execute", "executemany", "executescript", "raw", "query"):
             return
 
         # Extract query argument
@@ -1588,7 +1588,11 @@ class PythonASTSecurityAnalyzer:
         if has_sql_keyword:
             # Explicit SQL keyword present (e.g. SELECT, INSERT, etc.)
             pass
-        elif not query_literals and (bool(tokens & STRONG_DB_RECEIVERS) or was_text_wrapped):
+        elif (
+            method != "query"
+            and not query_literals
+            and (bool(tokens & STRONG_DB_RECEIVERS) or was_text_wrapped)
+        ):
             # Dynamic query variable without literal strings, passed to strong DB receiver or text()
             pass
         else:

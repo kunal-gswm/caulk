@@ -20,7 +20,7 @@ from caulk.git_exec import run_git
 from caulk.models import Confidence, Finding, FindingCategory, ScanResult, ScanSummary, Severity
 from caulk.redaction import sanitize_evidence
 from caulk.rules.advisories import OSVAdvisoryProvider
-from caulk.rules.base import ScanContext
+from caulk.rules.base import Rule, ScanContext
 from caulk.rules.dependencies import DependencyVulnerabilityScanner
 from caulk.rules.registry import registry
 
@@ -235,8 +235,26 @@ class CaulkScanner:
 
         raw_findings: list[Finding] = []
 
-        # 4. Run rules safely
+        # 4. Run rules safely (file-by-file for file-level rules to preserve cache locality)
+        file_rules: list[Rule] = []
+        project_rules: list[Rule] = []
         for rule in active_rules:
+            if getattr(rule.scan_project, "__func__", None) is Rule.scan_project:
+                file_rules.append(rule)
+            else:
+                project_rules.append(rule)
+
+        for file in inventory.files:
+            for rule in file_rules:
+                if rule.applies_to_file(file):
+                    try:
+                        raw_findings.extend(rule.scan_file(file, context))
+                    except Exception as err:
+                        context.record_diagnostic(
+                            f"Rule {rule.rule_id} failed on {file.rel_path}: {type(err).__name__}"
+                        )
+
+        for rule in project_rules:
             try:
                 rule_findings = rule.scan_project(context)
                 raw_findings.extend(rule_findings)

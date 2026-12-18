@@ -627,16 +627,38 @@ class HardcodedCredentialAssignmentRule(Rule):
         findings: list[Finding] = []
         lines = context.get_lines(file)
         flagged_lines: set[int] = set()
-        annotation_const_positions: set[tuple[int, int]] = set()
+        annotation_spans: list[tuple[int, int, int, int]] = []
 
-        if ext == ".py":
-            tree = context.get_ast(file)
+        if ext in (".py", ".pyi"):
+            tree: ast.AST | None = None
+            if ext == ".py":
+                tree = context.get_ast(file)
+            else:
+                try:
+                    tree = ast.parse(context.read_text(file), filename=str(file.path))
+                except (SyntaxError, RecursionError, ValueError, TypeError):
+                    tree = None
+
+            def _record_annotation_strings(annotation_node: ast.AST | None) -> None:
+                if annotation_node is None:
+                    return
+                for sub in ast.walk(annotation_node):
+                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                        annotation_spans.append(
+                            (
+                                sub.lineno,
+                                sub.col_offset,
+                                sub.end_lineno or sub.lineno,
+                                sub.end_col_offset
+                                if sub.end_col_offset is not None
+                                else sub.col_offset,
+                            )
+                        )
+
             if tree is not None:
                 for node in ast.walk(tree):
                     if isinstance(node, ast.AnnAssign):
-                        for sub in ast.walk(node.annotation):
-                            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
-                                annotation_const_positions.add((sub.lineno, sub.col_offset))
+                        _record_annotation_strings(node.annotation)
                         if (
                             isinstance(node.target, ast.Name)
                             and isinstance(node.value, ast.Constant)
@@ -660,9 +682,23 @@ class HardcodedCredentialAssignmentRule(Rule):
                                         )
                                     )
                     elif isinstance(node, ast.arg) and node.annotation is not None:
-                        for sub in ast.walk(node.annotation):
-                            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
-                                annotation_const_positions.add((sub.lineno, sub.col_offset))
+                        _record_annotation_strings(node.annotation)
+                    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
+                        node.returns is not None
+                    ):
+                        _record_annotation_strings(node.returns)
+
+        def _in_annotation_span(ln: int, col_byte: int) -> bool:
+            for s_ln, s_col, e_ln, e_col in annotation_spans:
+                if s_ln == e_ln == ln and s_col <= col_byte < e_col:
+                    return True
+                if s_ln < ln < e_ln:
+                    return True
+                if s_ln == ln < e_ln and col_byte >= s_col:
+                    return True
+                if s_ln < ln == e_ln and col_byte < e_col:
+                    return True
+            return False
 
         for line_num, line in enumerate(lines, start=1):
             if line_num in flagged_lines:
@@ -673,9 +709,9 @@ class HardcodedCredentialAssignmentRule(Rule):
 
             matched = False
             for match in self._QUOTED_PATTERN.finditer(line):
-                if annotation_const_positions:
+                if annotation_spans:
                     col_byte = len(line[: match.start(3)].encode("utf-8"))
-                    if (line_num, col_byte) in annotation_const_positions:
+                    if _in_annotation_span(line_num, col_byte):
                         continue
                 var_name = match.group(2)
                 value = match.group(4)
