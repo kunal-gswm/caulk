@@ -453,6 +453,8 @@ class DatabaseConnectionStringRule(Rule):
         "*.yml",
         "*.ini",
         "*.conf",
+        "*.md",
+        "*.rst",
     ]
 
     _PATTERN = re.compile(
