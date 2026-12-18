@@ -49,6 +49,8 @@ _NON_PROD_SECRET_DIRS = frozenset(
         "visual-tests",
         "testdata",
         "test_data",
+        "test_project",
+        "test_projects",
         "example",
         "examples",
         "sample",
@@ -94,7 +96,7 @@ def is_non_production_secret_path(rel_path: str) -> bool:
 
     if any(part in _NON_PROD_SECRET_DIRS for part in parts):
         return True
-    if "ci" in dirs:
+    if "ci" in dirs or any(d.startswith("tests_") for d in dirs):
         return True
 
     # Test / fixture / example / sample filename conventions

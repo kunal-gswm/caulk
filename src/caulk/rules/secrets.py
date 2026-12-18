@@ -596,6 +596,7 @@ class HardcodedCredentialAssignmentRule(Rule):
     _ROUTE_PATH_RE = re.compile(r"^(?:[A-Za-z0-9_.:-]+/)+[A-Za-z0-9_.:-]*/?$")
     _OS_ENVIRON_REF_RE = re.compile(r"^os\.environ/[A-Z][A-Z0-9_]*$")
     _UPPER_CONST_RE = re.compile(r"^[A-Z][A-Z0-9_]+$")
+    _LOWER_CONST_RE = re.compile(r"^[a-z][a-z0-9_]+$")
     _PASSWORD_HASH_PREFIXES = (
         "pbkdf2_",
         "argon2$",
@@ -624,7 +625,9 @@ class HardcodedCredentialAssignmentRule(Rule):
             return False
         if cls._OS_ENVIRON_REF_RE.match(value):
             return False
-        if var_name and cls._UPPER_CONST_RE.match(value):
+        if var_name and (
+            cls._UPPER_CONST_RE.match(value) or cls._LOWER_CONST_RE.match(value)
+        ):
             norm_val = normalize_credential_tokens(value)
             effective_var = var_name[4:] if var_name.upper().startswith("ENV_") else var_name
             if norm_val == normalize_credential_tokens(var_name) or (
