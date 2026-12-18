@@ -7,6 +7,7 @@ Heuristics suppress obvious examples, placeholders, and dummy values.
 from __future__ import annotations
 
 import ast
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -453,6 +454,8 @@ class DatabaseConnectionStringRule(Rule):
         "*.yml",
         "*.ini",
         "*.conf",
+        "*.md",
+        "*.rst",
     ]
 
     _PATTERN = re.compile(
@@ -662,6 +665,29 @@ class HardcodedCredentialAssignmentRule(Rule):
             return True
         return bool(has_alpha and len(value) >= 20 and len(set(value)) >= 8)
 
+    @staticmethod
+    def _extract_ipynb_lines(raw_text: str) -> list[str]:
+        """Extract unescaped source lines from Jupyter notebook JSON cells."""
+        try:
+            nb = json.loads(raw_text)
+        except Exception:
+            return []
+        if not isinstance(nb, dict):
+            return []
+        cells = nb.get("cells")
+        if not isinstance(cells, list):
+            return []
+        extracted: list[str] = []
+        for cell in cells:
+            if not isinstance(cell, dict):
+                continue
+            src = cell.get("source")
+            if isinstance(src, list):
+                extracted.extend(line.rstrip("\r\n") for line in src if isinstance(line, str))
+            elif isinstance(src, str):
+                extracted.extend(src.splitlines())
+        return extracted
+
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         # Do not flag inside documentation or lock files
         fname = Path(file.rel_path).name.lower()
@@ -671,6 +697,8 @@ class HardcodedCredentialAssignmentRule(Rule):
 
         allow_unquoted = (
             ext in self._CONFIG_UNQUOTED_EXTS
+            or fname == "dockerfile"
+            or fname.startswith("dockerfile.")
             or fname == ".env"
             or (
                 fname.startswith(".env.")
@@ -679,7 +707,10 @@ class HardcodedCredentialAssignmentRule(Rule):
         )
 
         findings: list[Finding] = []
-        lines = context.get_lines(file)
+        if ext == ".ipynb":
+            lines = self._extract_ipynb_lines(context.read_text(file)) or context.get_lines(file)
+        else:
+            lines = context.get_lines(file)
         flagged_lines: set[int] = set()
         annotation_spans: list[tuple[int, int, int, int]] = []
 

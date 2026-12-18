@@ -336,7 +336,11 @@ class CaulkScanner:
             "exceeded_max_depth_",
         )
         for skip in inventory.skipped:
-            if skip.reason.startswith(incomplete_prefixes):
+            if skip.reason == "dangling_symlink":
+                checks_not_performed.append(
+                    f"Skipped dangling symlink {skip.rel_path}: target does not exist"
+                )
+            elif skip.reason.startswith(incomplete_prefixes):
                 norm_rel = skip.rel_path.replace("\\", "/")
                 if (
                     skip.reason.startswith("file_too_large_")
