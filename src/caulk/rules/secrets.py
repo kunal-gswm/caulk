@@ -624,14 +624,18 @@ class HardcodedCredentialAssignmentRule(Rule):
             return False
         if lowered.startswith(("http://", "https://", "/", "./", "../", "$", "${", "{{", "<")):
             return False
+        if "$$" in value or ("${" in value and "}" in value):
+            return False
         if cls._OS_ENVIRON_REF_RE.match(value):
             return False
-        if (
-            var_name
-            and cls._UPPER_CONST_RE.match(value)
-            and normalize_credential_tokens(value) == normalize_credential_tokens(var_name)
-        ):
-            return False
+        if var_name and cls._UPPER_CONST_RE.match(value):
+            norm_val = normalize_credential_tokens(value)
+            effective_var = var_name[4:] if var_name.upper().startswith("ENV_") else var_name
+            if norm_val == normalize_credential_tokens(var_name) or (
+                effective_var != var_name
+                and norm_val == normalize_credential_tokens(effective_var)
+            ):
+                return False
         if lowered.startswith(cls._PASSWORD_HASH_PREFIXES):
             return False
         # Dotted Python/config paths without digits (e.g. audio.tts.openai.api_key, allauth.account.forms.ChangePasswordForm)
