@@ -1,0 +1,26 @@
+name: PR E2E Action Test (v0.6.0)
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  caulk-pr-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Run Caulk Action v0.6.0
+        uses: kunal-gswm/caulk@v0.6.0
+        with:
+          path: .
+          severity-threshold: HIGH
+          check-vulns: false
+          scan-history: false
+          python-version: "3.12"
