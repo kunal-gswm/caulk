@@ -147,18 +147,51 @@ class PrivateKeyRule(Rule):
         r"-----BEGIN\s+(?:RSA|DSA|EC|OPENSSH|PGP|ENCRYPTED)?\s*PRIVATE\s+KEY-----",
         re.IGNORECASE,
     )
+    _BODY_RE = re.compile(r"[A-Za-z0-9+/=]{16,}")
+
+    @classmethod
+    def _has_pem_body(cls, lines: list[str], header_idx: int, match_end: int) -> bool:
+        """Return True when a PEM header is followed by actual base64-like key material."""
+        trailing = lines[header_idx][match_end:].strip().strip("'\"`")
+        if trailing:
+            # Handle inline escaped PEMs like "-----BEGIN PRIVATE KEY-----\nMIIE..."
+            inline_part = trailing.replace("\\n", " ").replace("\\r", " ")
+            for token in inline_part.split():
+                if token.startswith("-----END"):
+                    return False
+                if cls._BODY_RE.search(token):
+                    return True
+            if trailing.endswith(("'", '"', "`")):
+                return False
+
+        for next_line in lines[header_idx + 1 : header_idx + 12]:
+            stripped = next_line.strip().lstrip("#").strip()
+            if not stripped:
+                continue
+            if stripped.startswith("-----END"):
+                return False
+            if stripped.startswith(("Proc-Type:", "DEK-Info:", "Version:", "Comment:")):
+                continue
+            if stripped in ("...", "...=", '"""', "'''"):
+                return False
+            if cls._BODY_RE.search(stripped):
+                return True
+            return False
+        return False
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         findings: list[Finding] = []
         lines = context.get_lines(file)
 
-        for line_num, line in enumerate(lines, start=1):
+        for idx, line in enumerate(lines):
+            line_num = idx + 1
             line_str = line.strip()
             # Skip regex definitions or string pattern constants
             if "re.compile" in line_str or "[A-Z" in line_str or "_PATTERN" in line_str:
                 continue
 
-            if self._PATTERN.search(line):
+            match = self._PATTERN.search(line)
+            if match and self._has_pem_body(lines, idx, match.end()):
                 findings.append(
                     self.create_finding(
                         file_path=file.rel_path,
