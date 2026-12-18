@@ -81,6 +81,7 @@ def generate_sarif_report(result: ScanResult, indent: int = 2) -> str:
                 "activeExcludes": list(result.summary.active_excludes),
                 "disabledRules": list(result.summary.disabled_rules),
                 "inlineSuppressions": result.summary.inline_suppressions,
+                "downgraded_by_path": dict(result.summary.downgraded_by_path),
             },
         }
     ]

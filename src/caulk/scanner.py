@@ -423,9 +423,12 @@ class CaulkScanner:
 
         # 8. Sanitize and redact all evidence
         sanitized_findings: list[Finding] = []
+        downgraded_fingerprints: set[str] = set()
         for f in active_raw_findings:
             cleaned_evidence = sanitize_evidence(f.evidence)
             adj_severity, adj_confidence = adjust_finding_severity_and_confidence(f)
+            if adj_severity < f.severity:
+                downgraded_fingerprints.add(f.fingerprint)
             # Recreate with cleaned evidence to ensure no leaks
             cleaned_finding = Finding(
                 rule_id=f.rule_id,
@@ -475,8 +478,11 @@ class CaulkScanner:
             Severity.LOW.value: 0,
             Severity.INFO.value: 0,
         }
+        downgraded_by_path: dict[str, int] = {}
         for f in sorted_findings:
             sev_counts[f.severity.value] += 1
+            if f.fingerprint in downgraded_fingerprints:
+                downgraded_by_path[f.rule_id] = downgraded_by_path.get(f.rule_id, 0) + 1
 
         summary = ScanSummary(
             targets_scanned=1,
@@ -490,6 +496,7 @@ class CaulkScanner:
             active_excludes=list(self.config.exclude_patterns),
             disabled_rules=sorted(self.config.disabled_rules),
             inline_suppressions=inline_suppressions,
+            downgraded_by_path=dict(sorted(downgraded_by_path.items())),
             is_complete=not bool(errors),
         )
 

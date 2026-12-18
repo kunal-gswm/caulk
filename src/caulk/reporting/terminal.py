@@ -152,10 +152,16 @@ def render_terminal_report(
     disabled_str = (
         ", ".join(result.summary.disabled_rules) if result.summary.disabled_rules else "none"
     )
+    downgraded_str = (
+        ", ".join(f"{rid}={cnt}" for rid, cnt in sorted(result.summary.downgraded_by_path.items()))
+        if result.summary.downgraded_by_path
+        else "none"
+    )
     con.print(
         f"[dim]Active excludes:[/dim] {excludes_str}  "
         f"[dim]Disabled rules:[/dim] {disabled_str}  "
-        f"[dim]Inline suppressions:[/dim] [bold]{result.summary.inline_suppressions}[/bold]"
+        f"[dim]Inline suppressions:[/dim] [bold]{result.summary.inline_suppressions}[/bold]  "
+        f"[dim]Downgraded by path:[/dim] {downgraded_str}"
     )
     con.print()
 
