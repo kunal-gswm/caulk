@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.1] - 2026-12-18
+
+### Behavioral Changes
+- **Non-Production Path Severity Calibration:** `SEC001`, `SEC006`, `SEC007`, and `SEC008` findings in non-production paths (tests, fixtures, examples, samples, docs, CI, compose, and `.env.dev`/`.env.example`/`.env.sample`/`.env.template`/`.env.test`) are downgraded centrally to `LOW` severity and `LOW` confidence without excluding those files, and `downgraded_by_path` counts are reported per rule in terminal, JSON, and SARIF outputs. (`SEC002` and `SEC005` retain their original severity.)
+- **Dangling Symlinks Reported as Notices:** Dangling symlinks inside the repository are now recorded as scan notices rather than marking `is_complete = false`; symlinks pointing outside the repository root still fail closed (`is_complete = false`).
+- **Markdown & RST Database URLs:** `SEC006` now scans `.md` and `.rst` files and reports plausible non-placeholder database connection URLs at `LOW` severity instead of skipping documentation files.
+- **Jupyter Notebook & Dockerfile Scanning:** `SEC007` now scans `.ipynb` cell `source` and `outputs` text fields (reporting the exact 1-based raw `.ipynb` line number and honoring `# caulk: ignore` on that line) and scans `Dockerfile` / `Dockerfile.*` `ENV` credential assignments.
+- **Short Credential Assignments (`SEC007`):** Plausible credential-named assignments of 6–11 characters (e.g. `Winter26!`, `hunter2024`) are now reported at `MEDIUM` severity while placeholder and dummy filters remain active.
+
+### Fixed & Changed
+- **Secret & SAST Precision:** `SEC001` skips bare PEM headers without a key body while still flagging commented PEM bodies; `SEC006` skips `USERNAME:PASSWORD@HOST` / `DUMMYUSER:DUMMYPASSWORD` placeholders and reports commented DB URLs at `LOW`; `SEC007` skips `ENV_X = "X"` / lowercase mirrored constants and `${...}` / `$$` interpolations, and supports concatenated string assignments; `SEC008` reports tracked `.env` files only when they contain a plausible credential-looking value.
+- **Oversized File Filtering:** Added `skip_oversized_patterns` (empty by default) to downgrade matching oversized files to scan notices instead of `is_complete = false`.
+- **AST Version Diagnostics:** Python `ast.parse()` syntax-error notices now include the running Python interpreter version when reporting unsupported syntax.
+
+---
+
 ## [0.6.0] - 2026-12-18
 
 ### Breaking & Behavioral Changes

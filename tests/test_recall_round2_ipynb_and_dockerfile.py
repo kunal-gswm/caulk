@@ -41,5 +41,5 @@ def test_sec007_detects_secrets_in_ipynb_cells_and_dockerfile_env(tmp_path: Path
     sec007 = [f for f in res.findings if f.rule_id == "SEC007"]
     assert sorted((f.file_path, f.line_number) for f in sec007) == [
         ("Dockerfile.prod", 2),
-        ("notebook.ipynb", 1),
+        ("notebook.ipynb", 6),
     ]

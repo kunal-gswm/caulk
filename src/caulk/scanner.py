@@ -44,6 +44,8 @@ _NON_PROD_SECRET_DIRS = frozenset(
         "specs",
         "fixture",
         "fixtures",
+        "__mocks__",
+        "__fixtures__",
         "e2e",
         "loadtests",
         "visual-tests",
@@ -100,22 +102,17 @@ def is_non_production_secret_path(rel_path: str) -> bool:
         return True
 
     # Test / fixture / example / sample filename conventions
+    if name in {"tests.py", "test.py", "conftest.py"}:
+        return True
     if name.startswith(("test_", "test-")) or name.endswith(
         (
-            "_test.py",
-            "_tests.py",
             "_testing.py",
-            "_test.go",
-            "_test.php",
-            "_tests.php",
             ".tavern.yml",
             ".tavern.yaml",
-            ".spec.ts",
-            ".spec.js",
-            ".test.ts",
-            ".test.js",
         )
     ):
+        return True
+    if ".test." in name or ".spec." in name or "_test." in name or "_tests." in name:
         return True
     if ".example." in name or ".sample." in name or "_example." in name or "_sample." in name:
         return True
