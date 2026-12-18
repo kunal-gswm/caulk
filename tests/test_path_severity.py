@@ -11,11 +11,18 @@ from caulk.scanner import CaulkScanner
 def test_secret_rules_downgrade_non_production_paths_to_low_and_preserve_production(
     tmp_path: Path,
 ) -> None:
-    """SEC001, SEC002, SEC005, SEC006, SEC007, SEC008 become LOW/LOW in non-prod paths."""
+    """SEC001, SEC006, SEC007, SEC008 become LOW/LOW in non-prod paths; SEC002/SEC005 stay HIGH."""
     # Real-looking synthetic secret in tests/ must still be reported, at LOW/LOW
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_keys.py").write_text(
-        'API_KEY = "real_looking_synthetic_key_998877"\n',
+        "\n".join(
+            [
+                'API_KEY = "real_looking_synthetic_key_998877"',
+                'AWS_ACCESS_KEY_ID = "AKIA9988776655443322"',
+                'WEBHOOK = "https://hooks.slack.com/services/T99999999/B99999999/synthetic9988776655"',
+            ]
+        )
+        + "\n",
         encoding="utf-8",
     )
 
@@ -26,22 +33,20 @@ def test_secret_rules_downgrade_non_production_paths_to_low_and_preserve_product
         encoding="utf-8",
     )
 
-    # SEC002 in examples/ (AWS AKIA + 16 chars)
-    (tmp_path / "examples").mkdir()
-    (tmp_path / "examples" / "demo.py").write_text(
-        'AWS_ACCESS_KEY_ID = "AKIA1234567890ABCDEF"\n',
-        encoding="utf-8",
-    )
-
-    # SEC005 in samples/ (Slack webhook URL)
-    (tmp_path / "samples").mkdir()
-    (tmp_path / "samples" / "webhook.py").write_text(
-        'WEBHOOK = "https://hooks.slack.com/services/T99999999/B99999999/synthetic9988776655"\n',
+    # SEC002 and SEC005 in docs/README.md
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "README.md").write_text(
+        "\n".join(
+            [
+                'AWS_ACCESS_KEY_ID = "AKIA9988776655443322"',
+                'WEBHOOK = "https://hooks.slack.com/services/T99999999/B99999999/synthetic9988776655"',
+            ]
+        )
+        + "\n",
         encoding="utf-8",
     )
 
     # SEC006 in docs/ and docker-compose.yml
-    (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "config.yml").write_text(
         "database_url: postgres://admin:RealPass99@db.prod.internal:5432/app\n",
         encoding="utf-8",
@@ -51,10 +56,18 @@ def test_secret_rules_downgrade_non_production_paths_to_low_and_preserve_product
         encoding="utf-8",
     )
 
-    # SEC007 in CI (.github/workflows/)
+    # SEC007, SEC002, SEC005 in CI (.github/workflows/ci.yml)
     (tmp_path / ".github" / "workflows").mkdir(parents=True)
-    (tmp_path / ".github" / "workflows" / "test.yml").write_text(
-        'env:\n  API_KEY: "ci_real_looking_val_998877"\n',
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_text(
+        "\n".join(
+            [
+                "env:",
+                '  API_KEY: "ci_real_looking_val_998877"',
+                '  AWS_ACCESS_KEY_ID: "AKIA9988776655443322"',
+                '  WEBHOOK: "https://hooks.slack.com/services/T99999999/B99999999/synthetic9988776655"',
+            ]
+        )
+        + "\n",
         encoding="utf-8",
     )
 
@@ -80,15 +93,13 @@ def test_secret_rules_downgrade_non_production_paths_to_low_and_preserve_product
     for f in res.findings:
         by_file.setdefault(f.file_path.replace("\\", "/"), []).append(f)
 
-    # Non-prod paths: reported, and all SECRET findings are LOW/LOW
+    # Downgraded non-prod paths: SEC001, SEC006, SEC007, SEC008 are LOW/LOW
     for rel_path, expected_rule in [
         ("tests/test_keys.py", "SEC007"),
         ("fixtures/key.pem", "SEC001"),
-        ("examples/demo.py", "SEC002"),
-        ("samples/webhook.py", "SEC005"),
         ("docs/config.yml", "SEC006"),
         ("docker-compose.yml", "SEC006"),
-        (".github/workflows/test.yml", "SEC007"),
+        (".github/workflows/ci.yml", "SEC007"),
         (".env.dev", "SEC008"),
     ]:
         matches = [f for f in by_file.get(rel_path, []) if f.rule_id == expected_rule]
@@ -98,6 +109,19 @@ def test_secret_rules_downgrade_non_production_paths_to_low_and_preserve_product
             assert m.confidence == Confidence.LOW, (
                 f"{rel_path} {m.rule_id} confidence was {m.confidence}"
             )
+
+    # SEC002 and SEC005 stay at original severity even in tests/, docs/, and CI
+    for rel_path in ("tests/test_keys.py", "docs/README.md", ".github/workflows/ci.yml"):
+        for expected_rule, expected_sev in (
+            ("SEC002", Severity.CRITICAL),
+            ("SEC005", Severity.HIGH),
+        ):
+            matches = [f for f in by_file.get(rel_path, []) if f.rule_id == expected_rule]
+            assert matches, f"Expected {expected_rule} finding in {rel_path}"
+            for m in matches:
+                assert m.severity == expected_sev, (
+                    f"{rel_path} {m.rule_id} severity was {m.severity}"
+                )
 
     # Production paths: unchanged
     prod_cfg = [f for f in by_file["src/config.py"] if f.rule_id == "SEC007"]

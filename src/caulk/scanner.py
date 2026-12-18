@@ -32,7 +32,7 @@ _TEST_FIXTURE_DIRS = frozenset(
     {"test", "tests", "testing", "__tests__", "spec", "specs", "fixture", "fixtures"}
 )
 
-_NON_PROD_SECRET_RULE_IDS = frozenset({"SEC001", "SEC002", "SEC005", "SEC006", "SEC007", "SEC008"})
+_NON_PROD_SECRET_RULE_IDS = frozenset({"SEC001", "SEC006", "SEC007", "SEC008"})
 _NON_PROD_SECRET_DIRS = frozenset(
     {
         "test",
