@@ -217,6 +217,8 @@ jobs:
 
 When setting `scan-history: true`, configure `actions/checkout` with `fetch-depth: 0` so Git history is complete; shallow checkouts fail closed with exit code `3`. On `pull_request` workflows, also set `fetch-depth: 0` (or fetch the base branch) so Caulk can read the base branch's `.caulk.toml` and detect inline `# caulk: ignore` comments added in the PR; if the base branch cannot be read, Caulk warns and falls back to `--no-config` and `--no-inline-suppressions`.
 
+> **Default `HIGH` Gate Coverage:** With the default `severity-threshold: HIGH`, Caulk fails only on format-verified secrets (private keys, AWS keys, GitHub tokens, Slack webhooks, Stripe keys), traced SAST vulnerabilities, and high-risk misconfigurations. **Database URLs with embedded passwords (`SEC006`), generic `API_KEY` assignments without a provider prefix (`SEC004`/`SEC007`), plain `password` assignments (`SEC007`), and tracked `.env` files with credentials (`SEC008`) are reported as `MEDIUM` advisory findings and will not fail a `HIGH` gate** (their count is shown in the Action step summary and terminal output). To fail CI on those findings as well—at the cost of higher false-alarm noise—set `severity-threshold: MEDIUM` (CLI: `--severity-threshold MEDIUM`).
+
 | Input | Default | Allowed Values | Output | Description |
 | :--- | :--- | :--- | :--- | :--- |
 | `path` | `.` | Relative directory | `scan-result` | `passed`, `failed`, or `error` |
