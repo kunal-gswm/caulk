@@ -30,8 +30,26 @@ _COMMENT_IGNORE_RE = re.compile(r"^#\s*caulk:\s*ignore\s+([A-Za-z0-9_,\s]+)", re
 
 
 _TEST_FIXTURE_DIRS = frozenset(
-    {"test", "tests", "testing", "__tests__", "spec", "specs", "fixture", "fixtures"}
+    {
+        "test",
+        "tests",
+        "testing",
+        "unittest",
+        "unittests",
+        "__tests__",
+        "spec",
+        "specs",
+        "fixture",
+        "fixtures",
+    }
 )
+_TEST_FIXTURE_FILES = frozenset({"tests.py", "test.py", "testing.py", "conftest.py"})
+_MIGRATION_DIRS = frozenset({"migrations", "alembic", "versions"})
+_CFG001_DEV_DIRS = frozenset(
+    {"example", "examples", "example_app", "sample", "samples", "demo", "demos"}
+)
+_CFG001_DEV_FILES = frozenset({"development.py", "dev.py", "local.py"})
+_K8S_DIRS = frozenset({"k8s", "kubernetes", "helm", "charts"})
 
 _NON_PROD_SECRET_RULE_IDS = frozenset({"SEC001", "SEC006", "SEC007", "SEC008"})
 _NON_PROD_SECRET_DIRS = frozenset(
@@ -83,6 +101,10 @@ _NON_PROD_ENV_NAMES = frozenset(
 def _is_test_fixture_path(rel_path: str) -> bool:
     """Return True if rel_path resides in a test or fixture path."""
     parts = [p.lower() for p in Path(rel_path).parts]
+    if not parts:
+        return False
+    if parts[-1] in _TEST_FIXTURE_FILES:
+        return True
     return any(
         part in _TEST_FIXTURE_DIRS
         or part.startswith("test_")
@@ -131,6 +153,12 @@ def is_non_production_secret_path(rel_path: str) -> bool:
     if name.startswith(("docker-compose", "compose.")) or ".compose." in name:
         return True
 
+    if (
+        any(d in _K8S_DIRS for d in dirs)
+        or ("configmap" in name and name.endswith((".yaml", ".yml")))
+    ) and any(d in _CFG001_DEV_DIRS for d in dirs):
+        return True
+
     # Non-production .env files (.env.dev, .env.example, etc.)
     return (
         name in _NON_PROD_ENV_NAMES
@@ -143,10 +171,32 @@ def adjust_finding_severity_and_confidence(finding: Finding) -> tuple[Severity, 
     """Centralized path-based severity and confidence calibration."""
     adj_severity = finding.severity
     adj_confidence = finding.confidence
+    parts = [p.lower() for p in Path(finding.file_path).parts]
+    dirs = parts[:-1] if parts else []
+    name = parts[-1] if parts else ""
 
     if _is_test_fixture_path(finding.file_path):
         adj_confidence = Confidence.LOW
         if finding.category == FindingCategory.CONFIGURATION and adj_severity > Severity.LOW:
+            adj_severity = Severity.LOW
+        if (
+            finding.rule_id in {"SAST001", "SAST002", "SAST003", "SAST004"}
+            and adj_severity > Severity.LOW
+        ):
+            adj_severity = Severity.LOW
+        if finding.rule_id == "SEC003" and adj_severity > Severity.MEDIUM:
+            adj_severity = Severity.MEDIUM
+
+    if finding.rule_id == "SAST001" and any(d in _MIGRATION_DIRS for d in dirs):
+        adj_confidence = Confidence.LOW
+        if adj_severity > Severity.LOW:
+            adj_severity = Severity.LOW
+
+    if finding.rule_id == "CFG001" and (
+        any(d in _CFG001_DEV_DIRS for d in dirs) or name in _CFG001_DEV_FILES
+    ):
+        adj_confidence = Confidence.LOW
+        if adj_severity > Severity.LOW:
             adj_severity = Severity.LOW
 
     if finding.rule_id in _NON_PROD_SECRET_RULE_IDS and is_non_production_secret_path(
