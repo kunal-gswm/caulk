@@ -152,6 +152,25 @@ def discover_project(
                     )
                     continue
 
+                if matches_any_pattern(rel_d, d, cfg.exclude_patterns):
+                    inventory.skipped.append(
+                        SkippedFile(rel_path=rel_d, reason="excluded_directory")
+                    )
+                    continue
+
+                target_rel = resolved_d.relative_to(resolved_root)
+                target_rel_str = normalize_repo_path(target_rel)
+                if resolved_d != resolved_root and (
+                    matches_any_pattern(target_rel_str, resolved_d.name, cfg.exclude_patterns)
+                    or len(target_rel.parts) > cfg.max_directory_depth
+                    or len(Path(rel_d).parts) > cfg.max_directory_depth
+                ):
+                    kept_dirs.append(d)
+                    continue
+
+                inventory.skipped.append(SkippedFile(rel_path=rel_d, reason="internal_dir_symlink"))
+                continue
+
             # Exclusion check
             if matches_any_pattern(rel_d, d, cfg.exclude_patterns):
                 inventory.skipped.append(SkippedFile(rel_path=rel_d, reason="excluded_directory"))

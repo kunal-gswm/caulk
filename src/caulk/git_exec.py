@@ -18,6 +18,7 @@ from typing import Any
 _DANGEROUS_GIT_ENV_VARS: tuple[str, ...] = (
     "GIT_EXEC_PATH",
     "GIT_EXTERNAL_DIFF",
+    "GIT_CONFIG",
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
     "GIT_ASKPASS",
