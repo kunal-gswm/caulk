@@ -164,7 +164,10 @@ repos:
 ## 7. Reporting, Classifications & Exit Codes
 
 - **Formats:** Terminal (`Rich` panels), deterministic JSON ([sample-report.json](examples/demo/sample-report.json)), and SARIF 2.1.0 ([sample-report.sarif](examples/demo/sample-report.sarif)).
-- **Severity levels:** `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`.
+- **Severity levels & tiers:** `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`.
+  - **Format-based secret rules (`SEC001`, `SEC002`, `SEC003`, `SEC005`, `SEC009`), SAST with traced input (`SAST001`–`SAST004`), and high-risk misconfigurations (`CFG001`, `CFG002`, `CFG004`):** Reported at `HIGH` or `CRITICAL` and fail the default `HIGH` CI gate.
+  - **Name-based & heuristic secret rules (`SEC004`, `SEC006`, `SEC007`, `SEC008`):** Capped at `MEDIUM` severity and `MEDIUM` confidence (and downgraded to `LOW` in non-production paths). **Name-based findings are advisory**—they are surfaced for review and reporting, and do not fail a `HIGH` gate unless `--severity-threshold MEDIUM` is requested.
+  - **Parameter-only SQL (`SAST001`) & missing container `USER` (`CFG003`):** Reported at `MEDIUM` severity.
 - **Finding classifications:** Web and log findings distinguish `verified_vulnerability`, `configuration_weakness`, and `suspicious_indicator` (log entries alone never claim compromise occurred).
 - **Fail-closed incomplete scans:** When unreadable files, AST/recursion errors, shallow Git clones, SSRF/DNS failures, HTTP `5xx` responses, or unrecognized logs prevent full inspection, `summary.is_complete` is `false`, skipped checks are listed in `checks_not_performed`, and SARIF sets `executionSuccessful: false`.
 
