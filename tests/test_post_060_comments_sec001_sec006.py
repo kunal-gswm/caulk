@@ -58,5 +58,5 @@ def test_sec006_reports_commented_lines_at_low_unless_placeholder(tmp_path: Path
     sec006 = [f for f in res.findings if f.rule_id == "SEC006"]
     assert sorted((f.line_number, f.severity) for f in sec006) == [
         (1, Severity.LOW),
-        (3, Severity.HIGH),
+        (3, Severity.MEDIUM),
     ]

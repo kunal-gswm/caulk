@@ -35,7 +35,7 @@ def test_sec007_reports_6_to_11_char_plausible_secrets_at_medium(tmp_path: Path)
 
     assert 4 in by_line
     assert by_line[4].rule_id == "SEC007"
-    assert by_line[4].severity == Severity.HIGH
+    assert by_line[4].severity == Severity.MEDIUM
 
     assert 5 not in by_line
     assert 6 not in by_line

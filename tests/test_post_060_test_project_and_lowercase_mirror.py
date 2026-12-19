@@ -44,4 +44,4 @@ def test_test_project_dirs_downgraded_and_lowercase_mirrored_constants_ignored(
 
     assert "src/notify.py" in by_file
     assert by_file["src/notify.py"].line_number == 3
-    assert by_file["src/notify.py"].severity == Severity.HIGH
+    assert by_file["src/notify.py"].severity == Severity.MEDIUM

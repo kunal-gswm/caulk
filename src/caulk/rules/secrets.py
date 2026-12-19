@@ -324,8 +324,8 @@ class GoogleAPIKeyRule(Rule):
         "Depending on key restrictions, this can allow unauthorized use of Google Cloud APIs "
         "at your expense."
     )
-    severity = Severity.HIGH
-    confidence = Confidence.HIGH
+    severity = Severity.MEDIUM
+    confidence = Confidence.MEDIUM
     category = FindingCategory.SECRET
     impact = (
         "Unrestricted Google API keys can be abused to consume billable quotas, access Firebase databases, "
@@ -427,8 +427,8 @@ class DatabaseConnectionStringRule(Rule):
         "A database connection string with embedded authentication credentials was detected. "
         "Exposing database passwords directly in source code allows direct unauthorized database access."
     )
-    severity = Severity.HIGH
-    confidence = Confidence.HIGH
+    severity = Severity.MEDIUM
+    confidence = Confidence.MEDIUM
     category = FindingCategory.SECRET
     impact = (
         "Direct access to production or staging databases allows exfiltration of customer data, "
@@ -562,7 +562,7 @@ class HardcodedCredentialAssignmentRule(Rule):
         "A variable whose name suggests a secret or token (e.g., api_key, auth_token, secret_key) "
         "was assigned a hardcoded literal value."
     )
-    severity = Severity.HIGH
+    severity = Severity.MEDIUM
     confidence = Confidence.MEDIUM
     category = FindingCategory.SECRET
     impact = (
@@ -910,8 +910,8 @@ class SensitiveEnvFileRule(Rule):
         "An environment file (.env, .env.local, .env.production) containing configuration was found "
         "in the repository. Real .env files often contain production secrets and should be excluded from Git."
     )
-    severity = Severity.HIGH
-    confidence = Confidence.HIGH
+    severity = Severity.MEDIUM
+    confidence = Confidence.MEDIUM
     category = FindingCategory.SECRET
     impact = (
         "Committing .env files exposes database URLs, third-party API credentials, and application secrets "
@@ -1050,7 +1050,7 @@ class SensitiveEnvFileRule(Rule):
                     line_number=1,
                     evidence=f"Environment file with active assignments committed in Git history: {file.rel_path}",
                     title="Sensitive Environment File Committed in Git History",
-                    confidence=Confidence.CONFIRMED,
+                    confidence=Confidence.MEDIUM,
                 )
             ]
 
@@ -1065,7 +1065,7 @@ class SensitiveEnvFileRule(Rule):
                     file_path=file.rel_path,
                     line_number=1,
                     evidence=f"Git-tracked environment file with active assignments: {file.rel_path}",
-                    confidence=Confidence.CONFIRMED,
+                    confidence=Confidence.MEDIUM,
                 )
             ]
         if git_status == "untracked":
