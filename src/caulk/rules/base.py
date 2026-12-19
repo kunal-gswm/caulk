@@ -78,7 +78,7 @@ class ScanContext:
 
         try:
             # Files are guaranteed to be within max_file_size_bytes and non-binary
-            text = file.path.read_text(encoding="utf-8", errors="replace")
+            text = file.path.read_text(encoding="utf-8-sig", errors="replace")
         except Exception as err:
             self.record_diagnostic(f"Failed to read {file.rel_path}: {type(err).__name__}")
             text = ""
