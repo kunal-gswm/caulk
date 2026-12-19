@@ -123,8 +123,8 @@ def test_secret_rules_downgrade_non_production_paths_to_low_and_preserve_product
                     f"{rel_path} {m.rule_id} severity was {m.severity}"
                 )
 
-    # Production paths: unchanged
+    # Production paths: capped at MEDIUM for SEC007 and SEC008
     prod_cfg = [f for f in by_file["src/config.py"] if f.rule_id == "SEC007"]
-    assert prod_cfg and prod_cfg[0].severity == Severity.HIGH
+    assert prod_cfg and prod_cfg[0].severity == Severity.MEDIUM
     prod_env = [f for f in by_file[".env"] if f.rule_id == "SEC008"]
     assert prod_env and prod_env[0].severity == Severity.MEDIUM

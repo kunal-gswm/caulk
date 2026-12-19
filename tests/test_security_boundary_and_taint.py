@@ -172,7 +172,9 @@ dbPasswordPlaceholder = "changeme"
 
     json_out = generate_json_report(res)
     sarif_out = json.dumps(generate_sarif_report(res))
-    cli_res = CliRunner().invoke(app, ["scan", str(tmp_path), "--format", "json"])
+    cli_res = CliRunner().invoke(
+        app, ["scan", str(tmp_path), "--severity-threshold", "MEDIUM", "--format", "json"]
+    )
     assert cli_res.exit_code == 1
     for secret in raw_secrets:
         assert secret not in json_out

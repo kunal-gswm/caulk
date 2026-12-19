@@ -164,7 +164,10 @@ repos:
 ## 7. Reporting, Classifications & Exit Codes
 
 - **Formats:** Terminal (`Rich` panels), deterministic JSON ([sample-report.json](examples/demo/sample-report.json)), and SARIF 2.1.0 ([sample-report.sarif](examples/demo/sample-report.sarif)).
-- **Severity levels:** `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`.
+- **Severity levels & tiers:** `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`.
+  - **Format-based secret rules (`SEC001`, `SEC002`, `SEC003`, `SEC005`, `SEC009`), SAST with traced input (`SAST001`–`SAST004`), and high-risk misconfigurations (`CFG001`, `CFG002`, `CFG004`):** Reported at `HIGH` or `CRITICAL` and fail the default `HIGH` CI gate.
+  - **Name-based & heuristic secret rules (`SEC004`, `SEC006`, `SEC007`, `SEC008`):** Capped at `MEDIUM` severity and `MEDIUM` confidence (and downgraded to `LOW` in non-production paths). **Name-based findings are advisory**—they are surfaced for review and reporting, and do not fail a `HIGH` gate unless `--severity-threshold MEDIUM` is requested.
+  - **Parameter-only SQL (`SAST001`) & missing container `USER` (`CFG003`):** Reported at `MEDIUM` severity.
 - **Finding classifications:** Web and log findings distinguish `verified_vulnerability`, `configuration_weakness`, and `suspicious_indicator` (log entries alone never claim compromise occurred).
 - **Fail-closed incomplete scans:** When unreadable files, AST/recursion errors, shallow Git clones, SSRF/DNS failures, HTTP `5xx` responses, or unrecognized logs prevent full inspection, `summary.is_complete` is `false`, skipped checks are listed in `checks_not_performed`, and SARIF sets `executionSuccessful: false`.
 
@@ -213,6 +216,8 @@ jobs:
 ```
 
 When setting `scan-history: true`, configure `actions/checkout` with `fetch-depth: 0` so Git history is complete; shallow checkouts fail closed with exit code `3`. On `pull_request` workflows, also set `fetch-depth: 0` (or fetch the base branch) so Caulk can read the base branch's `.caulk.toml` and detect inline `# caulk: ignore` comments added in the PR; if the base branch cannot be read, Caulk warns and falls back to `--no-config` and `--no-inline-suppressions`.
+
+> **Default `HIGH` Gate Coverage:** With the default `severity-threshold: HIGH`, Caulk fails only on format-verified secrets (private keys, AWS keys, GitHub tokens, Slack webhooks, Stripe keys), traced SAST vulnerabilities, and high-risk misconfigurations. **Database URLs with embedded passwords (`SEC006`), generic `API_KEY` assignments without a provider prefix (`SEC004`/`SEC007`), plain `password` assignments (`SEC007`), and tracked `.env` files with credentials (`SEC008`) are reported as `MEDIUM` advisory findings and will not fail a `HIGH` gate** (their count is shown in the Action step summary and terminal output). To fail CI on those findings as well—at the cost of higher false-alarm noise—set `severity-threshold: MEDIUM` (CLI: `--severity-threshold MEDIUM`).
 
 | Input | Default | Allowed Values | Output | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -264,6 +269,8 @@ uv run mypy src
   - *After non-production path calibration & filter tuning (`fix/path-severity`):* `361` total findings and `8` `HIGH`+`CRITICAL` findings across all 10 repos (`3` TP [`SAST004`], `5` FA [`CFG001`, `SAST002`×4], `0` unsure — `62.5%` FA).
 - **5-repository untuned set (`eval/holdout_round2.md`: `modoboa`, `readthedocs`, `saleor`, `langflow`, `mlflow`):**
   - `635` total findings, with `32` `HIGH`+`CRITICAL` findings checked (`0` TP, `30` FA, `2` unsure — `93.8%` false alarm rate at `HIGH`+`CRITICAL`), confirming that precision on unseen repositories without per-repo exclusions remains noisy.
+- **Evaluation of the severity-tier build (`2026-12-19`, [eval/holdout_round4.md](eval/holdout_round4.md): 4 Flask, 3 FastAPI, 3 Django on `ubuntu-latest`):**
+  - `9/10` scans completed cleanly (`is_complete=True`; `DRYTRIX/TimeTracker` failed AST parsing on a UTF-8 BOM `U+FEFF` in `migrations/versions/132_add_timesheet_governance_and_time_off.py:1`). Across all 10 repos: `323` total findings, `15` `HIGH`+`CRITICAL`, `27` `MEDIUM`. Checking all `15` `HIGH`+`CRITICAL` findings yielded `6` true positives (`SAST004` `yaml.load()` in `chr0nzz/traefik-manager` `app.py`/`core/config.py`) and `9` false alarms (`CFG001`×5, `SEC003`×2 in `oauth/tests.py`, `SAST004`×2 in `tests/`) — **`60.0%` FA**. A random `20` `MEDIUM` findings (`random.Random(42)`) yielded `7` true positives (`CFG003`) and `13` false alarms (`SAST001`×6, `SEC007`×6, `SEC006`×1) — `65.0%` FA.
 - **Planted-secret recall benchmarks (runtime-random synthetic secrets across 5-repo copies):**
   - *Round 1 (`25` secrets across `AWS`, `GitHub`, PEM private keys, DB URLs, annotated `settings`, `.github` workflows, `docs/README.md`, and `tests/`):* `24/25` (`96.0%`); the single miss (`DATABASE_URL` in `docs/README.md`) was subsequently fixed to report at `LOW` severity.
   - *Round 2 (`40` secrets via `eval/recall_round2_generator.py --seed 2026` across concatenated secrets, `.md` DB URLs, `Dockerfile` `ENV`, JS/TS, JSON, TOML, YAML, `.properties`, `.ipynb` notebooks, and 6–11 char low-entropy passwords):* `33/40` (`82.5%`) on the independent run prior to fixing the `.ipynb` / `Dockerfile` / short-password misses, and `40/40` (`100.0%`) after fixing what that generator found (with non-production paths calibrated to `LOW` and 6–11 char plausible `SEC007` values reported at `MEDIUM`).

@@ -175,6 +175,7 @@ def generate_step_summary(
     # Filter findings breaching threshold
     breached: list[dict[str, Any]] = []
     below: list[dict[str, Any]] = []
+    advisory_count = 0
 
     for f in raw_findings:
         try:
@@ -183,8 +184,11 @@ def generate_step_summary(
                 breached.append(f)
             else:
                 below.append(f)
+                if f_sev <= Severity.MEDIUM:
+                    advisory_count += 1
         except ValueError:
             below.append(f)
+            advisory_count += 1
 
     is_failed = len(breached) > 0
 
@@ -259,6 +263,14 @@ def generate_step_summary(
                 f"### Scan Result: ✅ Passed (Threshold: {threshold.value})",
                 "",
                 status_note,
+                "",
+            ]
+        )
+
+    if advisory_count > 0:
+        lines.extend(
+            [
+                f"**{advisory_count} advisory finding(s) (MEDIUM and below) did not fail the {threshold.value} gate.**",
                 "",
             ]
         )

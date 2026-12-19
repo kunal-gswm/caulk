@@ -37,4 +37,4 @@ def test_expanded_non_production_paths_downgrade_to_low(tmp_path: Path) -> None:
     sec007 = {f.file_path: f for f in summary.findings if f.rule_id == "SEC007"}
 
     assert sec007["modoboa/admin/api/v1/tests.py"].severity == Severity.LOW
-    assert sec007["src/app.py"].severity == Severity.HIGH
+    assert sec007["src/app.py"].severity == Severity.MEDIUM

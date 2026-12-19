@@ -165,8 +165,8 @@ def test_sec008_git_tracking_ignored_untracked_non_git_and_history(tmp_path: Pat
     result = CaulkScanner().scan(repo)
     sec008 = {f.file_path: f for f in result.findings if f.rule_id == "SEC008"}
     assert ".env" in sec008
-    assert sec008[".env"].severity == Severity.HIGH
-    assert sec008[".env"].confidence == Confidence.CONFIRMED
+    assert sec008[".env"].severity == Severity.MEDIUM
+    assert sec008[".env"].confidence == Confidence.MEDIUM
     assert "Git-tracked" in sec008[".env"].evidence
 
     assert ".env.ignored" not in sec008
@@ -438,21 +438,21 @@ def test_sec008_all_seven_scenarios_and_git_caching(tmp_path: Path) -> None:
         assert spy_run.call_count <= 3
 
     sec008_fs = {f.file_path: f for f in fs_res.findings if f.rule_id == "SEC008"}
-    assert sec008_fs[".env"].severity == Severity.HIGH
-    assert sec008_fs[".env"].confidence == Confidence.CONFIRMED
+    assert sec008_fs[".env"].severity == Severity.MEDIUM
+    assert sec008_fs[".env"].confidence == Confidence.MEDIUM
     assert ".env.ignored" not in sec008_fs
     assert sec008_fs[".env.local"].severity == Severity.MEDIUM
     assert "Untracked" in sec008_fs[".env.local"].title
 
-    # History scan: both deleted-and-ignored and deleted-not-ignored must be HIGH/CONFIRMED history findings
+    # History scan: both deleted-and-ignored and deleted-not-ignored must be MEDIUM/MEDIUM history findings
     hist_res = GitHistoryScanner(repo).scan()
     hist_sec008 = {f.file_path: f for f in hist_res.findings if f.rule_id == "SEC008"}
     assert ".env.hist_ignored" in hist_sec008
-    assert hist_sec008[".env.hist_ignored"].severity == Severity.HIGH
-    assert hist_sec008[".env.hist_ignored"].confidence == Confidence.CONFIRMED
+    assert hist_sec008[".env.hist_ignored"].severity == Severity.MEDIUM
+    assert hist_sec008[".env.hist_ignored"].confidence == Confidence.MEDIUM
     assert "Git history" in hist_sec008[".env.hist_ignored"].evidence
     assert ".env.hist_deleted" in hist_sec008
-    assert hist_sec008[".env.hist_deleted"].severity == Severity.HIGH
+    assert hist_sec008[".env.hist_deleted"].severity == Severity.MEDIUM
     assert "Untracked" not in hist_sec008[".env.hist_deleted"].title
 
 
