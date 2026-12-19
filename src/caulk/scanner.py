@@ -39,6 +39,8 @@ _NON_PROD_SECRET_DIRS = frozenset(
         "test",
         "tests",
         "testing",
+        "unittest",
+        "unittests",
         "__tests__",
         "spec",
         "specs",
@@ -102,7 +104,7 @@ def is_non_production_secret_path(rel_path: str) -> bool:
         return True
 
     # Test / fixture / example / sample filename conventions
-    if name in {"tests.py", "test.py", "conftest.py"}:
+    if name in {"tests.py", "test.py", "testing.py", "conftest.py"}:
         return True
     if name.startswith(("test_", "test-")) or name.endswith(
         (
