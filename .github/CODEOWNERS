@@ -1,0 +1,6 @@
+/.github/                @kunal-gswm
+/.caulk.toml             @kunal-gswm
+/action.yml              @kunal-gswm
+/src/caulk/action.py     @kunal-gswm
+/pyproject.toml          @kunal-gswm
+/.pre-commit-hooks.yaml  @kunal-gswm

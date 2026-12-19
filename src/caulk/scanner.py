@@ -339,6 +339,10 @@ class CaulkScanner:
                 checks_not_performed.append(
                     f"Skipped dangling symlink {skip.rel_path}: target does not exist"
                 )
+            elif skip.reason == "internal_dir_symlink":
+                checks_not_performed.append(
+                    f"Skipped internal directory symlink {skip.rel_path}: internal_dir_symlink"
+                )
             elif skip.reason.startswith(incomplete_prefixes):
                 norm_rel = skip.rel_path.replace("\\", "/")
                 if (
