@@ -66,6 +66,7 @@ def render_terminal_report(
     limit: int | None = None,
     min_severity: Severity | None = None,
     summary_only: bool = False,
+    severity_threshold: Severity = Severity.HIGH,
 ) -> None:
     """Render a comprehensive scan report to the Rich terminal."""
     con = console or Console()
@@ -277,6 +278,16 @@ def render_terminal_report(
 
     # Summary table
     _render_summary_table(con, result)
+
+    advisory_count = sum(
+        1
+        for f in result.findings
+        if f.severity <= Severity.MEDIUM and f.severity < severity_threshold
+    )
+    if advisory_count > 0:
+        con.print(
+            f"[dim]{advisory_count} advisory finding(s) (MEDIUM and below) did not fail the {severity_threshold.value} gate.[/dim]"
+        )
 
     # Informational notes on checks not performed
     if result.summary.checks_not_performed:

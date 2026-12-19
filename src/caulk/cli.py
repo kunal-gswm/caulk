@@ -173,6 +173,7 @@ def _emit_report_and_exit(
                 limit=limit,
                 min_severity=min_display_severity,
                 summary_only=summary_only,
+                severity_threshold=fail_threshold,
             )
         if output:
             try:
