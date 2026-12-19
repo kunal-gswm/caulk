@@ -15,6 +15,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from caulk import __version__
+from caulk.baseline import BaselineFile, apply_baseline
 from caulk.config import CaulkConfig
 from caulk.discovery import discover_project
 from caulk.git_exec import run_git
@@ -359,6 +360,7 @@ class CaulkScanner:
         check_vulns: bool | None = None,
         pr_base_ref: str | None = None,
         no_inline_suppressions: bool = False,
+        baseline: BaselineFile | None = None,
     ) -> None:
         self.config = config or CaulkConfig()
         if check_vulns is not None:
@@ -366,6 +368,7 @@ class CaulkScanner:
         self.categories = categories
         self.pr_base_ref = pr_base_ref
         self.no_inline_suppressions = no_inline_suppressions
+        self.baseline = baseline
 
     def scan(self, target_path: Path | str) -> ScanResult:
         """Execute a full deterministic scan on the target path."""
@@ -522,6 +525,8 @@ class CaulkScanner:
                 fingerprint=f.fingerprint,
                 detected_by=f.detected_by,
                 status=f.status,
+                column=f.column,
+                content=f.content,
             )
             sanitized_findings.append(cleaned_finding)
 
@@ -543,6 +548,25 @@ class CaulkScanner:
                 x.rule_id,
             ),
         )
+
+        # 8b. Apply baseline if configured
+        baselined_count = 0
+        baseline_fixed_count = 0
+        baseline_fixed: list[dict[str, str]] = []
+        if self.baseline is not None:
+            outcome = apply_baseline(sorted_findings, self.baseline)
+            sorted_findings = outcome.active_findings
+            baselined_count = outcome.baselined_count
+            baseline_fixed_count = len(outcome.fixed_entries)
+            baseline_fixed = [
+                {
+                    "fingerprint": entry.fingerprint,
+                    "rule_id": entry.rule_id,
+                    "path": entry.path,
+                    "severity": entry.severity.value,
+                }
+                for entry in outcome.fixed_entries
+            ]
 
         duration = time.perf_counter() - start_time
 
@@ -573,6 +597,9 @@ class CaulkScanner:
             disabled_rules=sorted(self.config.disabled_rules),
             inline_suppressions=inline_suppressions,
             downgraded_by_path=dict(sorted(downgraded_by_path.items())),
+            baselined_count=baselined_count,
+            baseline_fixed_count=baseline_fixed_count,
+            baseline_fixed=baseline_fixed,
             is_complete=not bool(errors),
         )
 

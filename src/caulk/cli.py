@@ -20,6 +20,13 @@ from rich.markup import escape as escape_markup
 from rich.table import Table
 
 from caulk import __version__
+from caulk.baseline import (
+    BASELINE_FILENAME,
+    BaselineError,
+    BaselineFile,
+    load_baseline,
+    save_baseline,
+)
 from caulk.config import DEFAULT_EXCLUDED_PATTERNS, CaulkConfig, write_default_config
 from caulk.history.git import is_git_installed, is_git_repo, parse_blob_size, validate_git_ref
 from caulk.history.scanner import GitHistoryScanner
@@ -80,6 +87,13 @@ logs_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(logs_app, name="logs")
+
+baseline_app = typer.Typer(
+    name="baseline",
+    help="Create and manage baseline files for adopting Caulk on existing repositories.",
+    no_args_is_help=True,
+)
+app.add_typer(baseline_app, name="baseline")
 
 console = Console()
 err_console = Console(stderr=True)
@@ -323,6 +337,21 @@ def scan_command(
             help="Ignore all inline caulk: ignore suppression comments.",
         ),
     ] = False,
+    baseline: Annotated[
+        Path | None,
+        typer.Option(
+            "--baseline",
+            "-b",
+            help="Path to .caulk-baseline.json file (defaults to target/.caulk-baseline.json if present).",
+        ),
+    ] = None,
+    no_baseline: Annotated[
+        bool,
+        typer.Option(
+            "--no-baseline",
+            help="Ignore any .caulk-baseline.json file in the target directory.",
+        ),
+    ] = False,
 ) -> None:
     """Scan a project directory for security vulnerabilities and misconfigurations."""
     # 1. Validate target directory
@@ -375,6 +404,29 @@ def scan_command(
                 err_console.print(f"[bold red]Error:[/bold red] {err}")
                 raise typer.Exit(code=EXIT_USAGE_ERROR) from err
 
+    # 3b. Load baseline if provided or auto-discovered
+    if baseline is not None and no_baseline:
+        err_console.print(
+            "[bold red]Error:[/bold red] Cannot combine --baseline and --no-baseline."
+        )
+        raise typer.Exit(code=EXIT_USAGE_ERROR)
+
+    loaded_baseline: BaselineFile | None = None
+    baseline_candidate: Path | None = None
+    if baseline is not None:
+        baseline_candidate = baseline
+    elif not no_baseline:
+        default_baseline = target_resolved / BASELINE_FILENAME
+        if default_baseline.exists():
+            baseline_candidate = default_baseline
+
+    if baseline_candidate is not None:
+        try:
+            loaded_baseline = load_baseline(baseline_candidate)
+        except BaselineError as err:
+            err_console.print(f"[bold red]Baseline Error:[/bold red] {err}")
+            raise typer.Exit(code=EXIT_USAGE_ERROR) from err
+
     # 4. Execute scan
     try:
         scanner = CaulkScanner(
@@ -382,6 +434,7 @@ def scan_command(
             categories=cat_filter,
             pr_base_ref=pr_base_ref,
             no_inline_suppressions=no_inline_suppressions,
+            baseline=loaded_baseline,
         )
         result = scanner.scan(target_resolved)
     except Exception as err:
@@ -877,6 +930,166 @@ def logs_analyze(
         fail_threshold=fail_threshold,
         announce_saved=False,
     )
+
+
+@baseline_app.command(name="create")
+def baseline_create_command(
+    target: Annotated[
+        Path,
+        typer.Argument(
+            help="Path to repository or project directory to baseline.",
+            exists=False,
+        ),
+    ] = Path("."),
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Destination path for baseline file (defaults to target/.caulk-baseline.json).",
+        ),
+    ] = None,
+    config: Annotated[
+        Path | None,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to .caulk.toml configuration file.",
+        ),
+    ] = None,
+    no_config: Annotated[
+        bool,
+        typer.Option(
+            "--no-config",
+            help="Ignore repository .caulk.toml and use built-in defaults.",
+        ),
+    ] = False,
+    check_vulns: Annotated[
+        bool,
+        typer.Option(
+            "--check-vulns",
+            help="Enable outbound network query to OSV database for dependency vulnerabilities.",
+        ),
+    ] = False,
+    offline: Annotated[
+        bool,
+        typer.Option(
+            "--offline",
+            help="Force strictly offline scan (overrides any configuration enabling network).",
+        ),
+    ] = False,
+    exclude: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--exclude",
+            "-e",
+            help="Additional glob patterns or directory names to exclude.",
+        ),
+    ] = None,
+    category: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--category",
+            "-C",
+            help="Filter scan rules by category (SECRET, CONFIGURATION, DEPENDENCY, SAST).",
+        ),
+    ] = None,
+    disable: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--disable",
+            "-d",
+            help="Rule IDs to disable for this scan (e.g. SAST001).",
+        ),
+    ] = None,
+) -> None:
+    """Scan a repository and write a salted HMAC-SHA256 baseline file."""
+    target_resolved = target.resolve()
+    if not target_resolved.exists():
+        err_console.print(f"[bold red]Error:[/bold red] Target path does not exist: {target}")
+        raise typer.Exit(code=EXIT_USAGE_ERROR)
+    if not target_resolved.is_dir():
+        err_console.print(f"[bold red]Error:[/bold red] Target path is not a directory: {target}")
+        raise typer.Exit(code=EXIT_USAGE_ERROR)
+
+    try:
+        if config is not None:
+            caulk_config = CaulkConfig.load(config_path=config, base_dir=target_resolved)
+        elif no_config:
+            caulk_config = CaulkConfig(exclude_patterns=list(DEFAULT_EXCLUDED_PATTERNS))
+        else:
+            caulk_config = CaulkConfig.load(config_path=None, base_dir=target_resolved)
+    except Exception as err:
+        err_console.print(f"[bold red]Configuration Error:[/bold red] {err}")
+        raise typer.Exit(code=EXIT_USAGE_ERROR) from err
+
+    if check_vulns and not offline:
+        caulk_config.enable_advisories = True
+    elif offline:
+        caulk_config.enable_advisories = False
+
+    if exclude:
+        caulk_config.exclude_patterns.extend(exclude)
+
+    if disable:
+        caulk_config.disabled_rules.update(d.strip().upper() for d in disable if d.strip())
+
+    cat_filter: list[FindingCategory] | None = None
+    if category:
+        cat_filter = []
+        for cat_str in category:
+            try:
+                cat_filter.append(FindingCategory.from_string(cat_str))
+            except ValueError as err:
+                err_console.print(f"[bold red]Error:[/bold red] {err}")
+                raise typer.Exit(code=EXIT_USAGE_ERROR) from err
+
+    out_path = output.resolve() if output is not None else (target_resolved / BASELINE_FILENAME)
+    existing_salt: str | None = None
+    if out_path.exists():
+        try:
+            existing_baseline = load_baseline(out_path)
+            existing_salt = existing_baseline.salt
+        except BaselineError as err:
+            err_console.print(
+                f"[bold red]Baseline Error:[/bold red] Existing baseline at '{out_path}' is invalid: {err}"
+            )
+            raise typer.Exit(code=EXIT_USAGE_ERROR) from err
+
+    try:
+        scanner = CaulkScanner(
+            config=caulk_config,
+            categories=cat_filter,
+        )
+        result = scanner.scan(target_resolved)
+    except Exception as err:
+        err_console.print(f"[bold red]Scanner Execution Error:[/bold red] {err}")
+        raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
+
+    if not result.summary.is_complete or result.errors:
+        err_console.print(
+            "[bold red]Error:[/bold red] Refusing to create baseline from an incomplete scan. "
+            "Resolve coverage gaps or errors before creating a baseline."
+        )
+        for err_msg in result.errors:
+            err_console.print(f"  [red]! {err_msg}[/red]")
+        raise typer.Exit(code=EXIT_EXECUTION_ERROR)
+
+    baseline_file = BaselineFile.from_findings(
+        result.findings,
+        caulk_version=__version__,
+        salt=existing_salt,
+    )
+    try:
+        save_baseline(baseline_file, out_path)
+    except OSError as err:
+        err_console.print(f"[bold red]Error writing baseline file:[/bold red] {err}")
+        raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
+
+    console.print(
+        f"[green]Baseline created:[/green] {out_path} ({len(baseline_file.entries)} entry/entries)"
+    )
+    raise typer.Exit(code=EXIT_SUCCESS_CLEAN)
 
 
 if __name__ == "__main__":

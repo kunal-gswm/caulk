@@ -1659,6 +1659,8 @@ class PythonASTSecurityAnalyzer:
             ],
             fingerprint=fp,
             detected_by="caulk-engine",
+            column=col_offset,
+            content=self._normalized_content(call),
         )
         self._sql_finding_by_key[call_key] = finding
         self.sql_findings.append(finding)
@@ -1766,6 +1768,8 @@ class PythonASTSecurityAnalyzer:
             ],
             fingerprint=fp,
             detected_by="caulk-engine",
+            column=col_offset,
+            content=self._normalized_content(call),
         )
         self.shell_findings.append(finding)
 
@@ -1843,6 +1847,8 @@ class PythonASTSecurityAnalyzer:
                 ],
                 fingerprint=fp,
                 detected_by="caulk-engine",
+                column=col_offset,
+                content=self._normalized_content(call),
             )
         )
 
@@ -1950,8 +1956,21 @@ class PythonASTSecurityAnalyzer:
                 ],
                 fingerprint=fp,
                 detected_by="caulk-engine",
+                column=col_offset,
+                content=self._normalized_content(call),
             )
         )
+
+    def _normalized_content(self, call: ast.Call) -> str:
+        """Return untruncated whitespace-normalized AST expression for baseline fingerprinting."""
+        try:
+            return " ".join(ast.unparse(call).split())
+        except Exception:
+            if 0 < call.lineno <= len(self.lines):
+                end_lineno = getattr(call, "end_lineno", call.lineno) or call.lineno
+                snippet_lines = [self.lines[i].strip() for i in range(call.lineno - 1, end_lineno)]
+                return " ".join(snippet_lines)
+            return "sink_call(...)"
 
     def _format_evidence(self, call: ast.Call) -> str:
         """Create bounded, safe evidence snippet for finding reporting."""

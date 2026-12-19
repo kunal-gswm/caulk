@@ -52,8 +52,10 @@ def generate_sarif_report(result: ScanResult, indent: int = 2) -> str:
             physical_loc["region"] = {"startLine": finding.line_number}
 
         message_text = finding.description
+        if finding.classification:
+            message_text = f"{message_text} ({finding.classification})"
         if finding.evidence:
-            message_text = f"{finding.description} Evidence: {finding.evidence}"
+            message_text = f"{message_text} Evidence: {finding.evidence}"
 
         sarif_results.append(
             {
@@ -81,6 +83,8 @@ def generate_sarif_report(result: ScanResult, indent: int = 2) -> str:
                 "activeExcludes": list(result.summary.active_excludes),
                 "disabledRules": list(result.summary.disabled_rules),
                 "inlineSuppressions": result.summary.inline_suppressions,
+                "baselinedCount": result.summary.baselined_count,
+                "baselineFixedCount": result.summary.baseline_fixed_count,
                 "downgraded_by_path": dict(result.summary.downgraded_by_path),
             },
         }

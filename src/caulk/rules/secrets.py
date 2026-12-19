@@ -191,11 +191,14 @@ class PrivateKeyRule(Rule):
 
             match = self._PATTERN.search(line)
             if match and self._has_pem_body(lines, idx, match.end()):
+                pem_block = "\n".join(lines[idx : idx + 12])
                 findings.append(
                     self.create_finding(
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence="-----BEGIN [PRIVATE KEY HEADER]----- [REDACTED]",
+                        column=match.start(),
+                        content=pem_block,
                     )
                 )
                 break
@@ -251,6 +254,8 @@ class AWSAccessKeyRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=f"AWS Key detected: {masked}",
+                        column=match.start(1),
+                        content=key,
                     )
                 )
 
@@ -308,6 +313,8 @@ class GitHubTokenRule(Rule):
                             file_path=file.rel_path,
                             line_number=line_num,
                             evidence=f"GitHub token: {masked}",
+                            column=match.start(1),
+                            content=token,
                         )
                     )
 
@@ -359,6 +366,8 @@ class GoogleAPIKeyRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=f"Google API Key: {masked}",
+                        column=match.start(1),
+                        content=key,
                     )
                 )
 
@@ -412,6 +421,8 @@ class SlackWebhookRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=f"https://hooks.slack.com/services/{match.group(1)}/{match.group(2)}/[REDACTED_WEBHOOK]",
+                        column=match.start(0),
+                        content=match.group(0),
                     )
                 )
 
@@ -547,6 +558,8 @@ class DatabaseConnectionStringRule(Rule):
                         line_number=line_num,
                         evidence=masked_evidence,
                         severity=Severity.LOW if is_commented else None,
+                        column=match.start(0),
+                        content=raw_match,
                     )
                 )
 
@@ -824,6 +837,8 @@ class HardcodedCredentialAssignmentRule(Rule):
                                             line_number=ln,
                                             evidence=f"Credential assignment '{var_name}': {masked_line}",
                                             severity=Severity.MEDIUM if len(value) < 12 else None,
+                                            column=getattr(node, "col_offset", 0),
+                                            content=value,
                                         )
                                     )
                     elif isinstance(node, ast.arg) and node.annotation is not None:
@@ -877,6 +892,8 @@ class HardcodedCredentialAssignmentRule(Rule):
                         line_number=line_num,
                         evidence=f"Credential assignment '{var_name}': {masked_line}",
                         severity=Severity.MEDIUM if len(value) < 12 else None,
+                        column=match.start(4),
+                        content=value,
                     )
                 )
 
@@ -895,6 +912,8 @@ class HardcodedCredentialAssignmentRule(Rule):
                                 line_number=line_num,
                                 evidence=f"Credential assignment '{var_name}': {masked_line}",
                                 severity=Severity.MEDIUM if len(value) < 12 else None,
+                                column=match_unquoted.start(2),
+                                content=value,
                             )
                         )
 
@@ -1051,6 +1070,7 @@ class SensitiveEnvFileRule(Rule):
                     evidence=f"Environment file with active assignments committed in Git history: {file.rel_path}",
                     title="Sensitive Environment File Committed in Git History",
                     confidence=Confidence.MEDIUM,
+                    content=text,
                 )
             ]
 
@@ -1066,6 +1086,7 @@ class SensitiveEnvFileRule(Rule):
                     line_number=1,
                     evidence=f"Git-tracked environment file with active assignments: {file.rel_path}",
                     confidence=Confidence.MEDIUM,
+                    content=text,
                 )
             ]
         if git_status == "untracked":
@@ -1081,6 +1102,7 @@ class SensitiveEnvFileRule(Rule):
                     ),
                     severity=Severity.MEDIUM,
                     confidence=Confidence.MEDIUM,
+                    content=text,
                 )
             ]
         return [
@@ -1095,6 +1117,7 @@ class SensitiveEnvFileRule(Rule):
                 ),
                 severity=Severity.MEDIUM,
                 confidence=Confidence.LOW,
+                content=text,
             )
         ]
 
@@ -1145,6 +1168,8 @@ class ProviderTokenRule(Rule):
                             file_path=file.rel_path,
                             line_number=line_num,
                             evidence=f"{label}: {masked}",
+                            column=match.start(1),
+                            content=token,
                         )
                     )
         return findings

@@ -209,6 +209,8 @@ class Rule(ABC):
         remediation: str | None = None,
         impact: str | None = None,
         status: FindingStatus = FindingStatus.DETECTED,
+        column: int = 0,
+        content: str = "",
     ) -> Finding:
         """Helper to construct a typed Finding using rule defaults."""
         return Finding(
@@ -226,4 +228,6 @@ class Rule(ABC):
             references=list(self.references),
             detected_by="caulk-engine",
             status=status,
+            column=column,
+            content=content,
         )
