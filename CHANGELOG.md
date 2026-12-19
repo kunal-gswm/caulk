@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.6.2] - Unreleased
+
+Behavior change: database URLs, generic API keys, passwords and tracked .env files are now MEDIUM and no longer fail the default HIGH gate.
+
+### Behavioral Changes
+- **Path-Based Severity Calibration:**
+  - `SAST001`–`SAST004` in test paths (`tests/`, `unittests/`, `conftest.py`, `test_*.py`, `*_test.py`) are downgraded to `LOW` severity and `LOW` confidence.
+  - `SAST001` in `migrations/`, `alembic/`, and `versions/` directories is downgraded to `LOW` severity and `LOW` confidence.
+  - `CFG001` in `example/`, `examples/`, `example_app/`, `samples/`, and `demo/` directories and in `development.py`, `dev.py`, and `local.py` settings files is downgraded to `LOW` severity and `LOW` confidence.
+  - `SEC003` in test paths is downgraded to `MEDIUM` severity (not `LOW`).
+  - `SEC006` and `SEC007` in `k8s/`, `kubernetes/`, `helm/`, `charts/`, and `*configmap*.yaml` under `example`/`sample`/`demo` paths are downgraded to `LOW` severity.
+  - `SEC002` and `SEC005` remain un-downgraded.
+
+### Fixed
+- **UTF-8 BOM AST Parsing:** Read Python source files as `utf-8-sig` before `ast.parse()` so files starting with `U+FEFF` parse cleanly and do not cause false `SyntaxError` incomplete scans.
+
+---
+
 ## [0.6.1] - 2026-12-18
 
 ### Behavioral Changes
