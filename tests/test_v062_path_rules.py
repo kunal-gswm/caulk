@@ -60,17 +60,19 @@ def test_sast001_downgrades_in_migrations_alembic_versions_only() -> None:
     for rel in (
         "migrations/0001_init.py",
         "alembic/env.py",
-        "db/versions/132_add_col.py",
+        "alembic/versions/x.py",
+        "migrations/versions/132_add_col.py",
     ):
         sev, _ = adjust_finding_severity_and_confidence(
             _make_finding("SAST001", rel, Severity.HIGH, FindingCategory.SAST)
         )
         assert sev == Severity.LOW
 
-    prod_sev, _ = adjust_finding_severity_and_confidence(
-        _make_finding("SAST001", "src/app.py", Severity.HIGH, FindingCategory.SAST)
-    )
-    assert prod_sev == Severity.HIGH
+    for prod_rel in ("api/versions/x.py", "src/app.py"):
+        prod_sev, _ = adjust_finding_severity_and_confidence(
+            _make_finding("SAST001", prod_rel, Severity.HIGH, FindingCategory.SAST)
+        )
+        assert prod_sev == Severity.HIGH
 
 
 def test_cfg001_downgrades_in_example_demo_and_dev_settings_only() -> None:

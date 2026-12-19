@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "caulk-security"
-version = "0.6.1"
+version = "0.6.2"
 description = "Deterministic, open-source security checker for modern application repositories."
 readme = "README.md"
 license = { text = "MIT" }
