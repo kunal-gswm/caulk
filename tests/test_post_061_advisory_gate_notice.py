@@ -15,7 +15,7 @@ from caulk.reporting.terminal import render_terminal_report
 def test_step_summary_and_terminal_report_show_advisory_count(tmp_path: Path) -> None:
     report_data = {
         "target_path": str(tmp_path),
-        "caulk_version": "0.6.1",
+        "caulk_version": "0.6.2",
         "findings": [
             {
                 "rule_id": "SEC007",
@@ -50,7 +50,7 @@ def test_step_summary_and_terminal_report_show_advisory_count(tmp_path: Path) ->
 
     scan_res = ScanResult(
         target_path=str(tmp_path),
-        caulk_version="0.6.1",
+        caulk_version="0.6.2",
         findings=[
             Finding(
                 rule_id="SEC007",

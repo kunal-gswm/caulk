@@ -2,7 +2,7 @@
 
 **Deterministic, local-first security checker for source code, Git history, web endpoints, and server logs.**
 
-**Current release:** `v0.6.1` · [Repository](https://github.com/kunal-gswm/caulk) · [Releases](https://github.com/kunal-gswm/caulk/releases) · [PyPI](https://pypi.org/project/caulk-security/) · [Changelog](CHANGELOG.md)
+**Current release:** `v0.6.2` · [Repository](https://github.com/kunal-gswm/caulk) · [Releases](https://github.com/kunal-gswm/caulk/releases) · [PyPI](https://pypi.org/project/caulk-security/) · [Changelog](CHANGELOG.md)
 
 [![CI](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml/badge.svg)](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/caulk-security.svg)](https://pypi.org/project/caulk-security/)
@@ -43,7 +43,7 @@ Caulk combines six focused inspection capabilities in a single CLI (`caulk-secur
 | **Git History Scanner** | `caulk-security history scan <PATH>` | `SEC001`–`SEC008` | Commit attribution, deleted/replaced secret recovery, blob caching, shallow-clone fail-closed guard |
 | **Web Security Inspector** | `caulk-security web scan <URL>` | `WEB001`–`WEB022` | HTTPS/TLS cert & protocol checks, redirect chains, 7 security headers, cookies, mixed content, CORS, exposed files, `security.txt`, `robots.txt`, `.js.map` |
 | **Offline Log Analyzer** | `caulk-security logs analyze <FILE>` | `LOG001`–`LOG007` | Nginx & Apache access/error log parsing, traversal/SQLi probe indicators, unusual methods, scanner UAs, 4xx/5xx & auth-failure spikes |
-| **Reporting & CI** | `--format text\|json\|sarif` | — | Rich terminal cards, deterministic JSON, SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.6.1`), pre-commit hook |
+| **Reporting & CI** | `--format text\|json\|sarif` | — | Rich terminal cards, deterministic JSON, SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.6.2`), pre-commit hook |
 
 *\* `DEP003` is emitted only when `--check-vulns` (or `enable_advisories = true`) is explicitly enabled.*
 
@@ -141,7 +141,7 @@ Add Caulk to `.pre-commit-config.yaml` (hook defined in [.pre-commit-hooks.yaml]
 ```yaml
 repos:
   - repo: https://github.com/kunal-gswm/caulk
-    rev: v0.6.1
+    rev: v0.6.2
     hooks:
       - id: caulk-scan
 ```
@@ -206,7 +206,7 @@ jobs:
           fetch-depth: 0
 
       - name: Run Caulk Security Checker
-        uses: kunal-gswm/caulk@v0.6.1
+        uses: kunal-gswm/caulk@v0.6.2
         with:
           path: .
           severity-threshold: HIGH
@@ -245,7 +245,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/threat-model.md](docs
 
 ## 10. Testing & Verification
 
-The repository test suite currently includes **369 tests** (`88%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
+The repository test suite currently includes **384 tests** (`88%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
 
 ```bash
 uv run pytest --cov=caulk --cov-report=term-missing
@@ -269,10 +269,13 @@ uv run mypy src
   - *After non-production path calibration & filter tuning (`fix/path-severity`):* `361` total findings and `8` `HIGH`+`CRITICAL` findings across all 10 repos (`3` TP [`SAST004`], `5` FA [`CFG001`, `SAST002`×4], `0` unsure — `62.5%` FA).
 - **5-repository untuned set (`eval/holdout_round2.md`: `modoboa`, `readthedocs`, `saleor`, `langflow`, `mlflow`):**
   - `635` total findings, with `32` `HIGH`+`CRITICAL` findings checked (`0` TP, `30` FA, `2` unsure — `93.8%` false alarm rate at `HIGH`+`CRITICAL`), confirming that precision on unseen repositories without per-repo exclusions remains noisy.
-- **Evaluation of the severity-tier build (`2026-12-19`, [eval/holdout_round4.md](eval/holdout_round4.md): 4 Flask, 3 FastAPI, 3 Django on `ubuntu-latest`):**
+- **Independent evaluation of `v0.6.1` (`2026-12-19`, Round 3 — 10 apps: 4 Flask, 3 FastAPI, 3 Django on `ubuntu-latest`):**
+  - `8/10` scans completed cleanly (`is_complete=True`; `pallets/flask-website` failed AST parsing on `extensions.py:694`, `DefectDojo/django-DefectDojo` skipped `5` oversized `> 5 MB` JSON files). Across all 10 repos: `417` total findings, `147` `HIGH`+`CRITICAL`, `47` `MEDIUM`. Checking up to `20` `HIGH`+`CRITICAL` findings per repo (`random.Random(42)`, `43` checked) yielded `0` TP, `41` FA (`95.3%` FA), and `2` unsure.
+- **Evaluation of the severity-tier build (`2026-12-19`, Round 4, [eval/holdout_round4.md](eval/holdout_round4.md): 4 Flask, 3 FastAPI, 3 Django on `ubuntu-latest`):**
   - `9/10` scans completed cleanly (`is_complete=True`; `DRYTRIX/TimeTracker` failed AST parsing on a UTF-8 BOM `U+FEFF` in `migrations/versions/132_add_timesheet_governance_and_time_off.py:1`). Across all 10 repos: `323` total findings, `15` `HIGH`+`CRITICAL`, `27` `MEDIUM`. Checking all `15` `HIGH`+`CRITICAL` findings yielded `6` true positives (`SAST004` `yaml.load()` in `chr0nzz/traefik-manager` `app.py`/`core/config.py`) and `9` false alarms (`CFG001`×5, `SEC003`×2 in `oauth/tests.py`, `SAST004`×2 in `tests/`) — **`60.0%` FA**. A random `20` `MEDIUM` findings (`random.Random(42)`) yielded `7` true positives (`CFG003`) and `13` false alarms (`SAST001`×6, `SEC007`×6, `SEC006`×1) — `65.0%` FA.
-- **Evaluation of `v0.6.2` candidate (`2026-12-19`, [eval/holdout_round5.md](eval/holdout_round5.md): 4 Flask, 3 FastAPI, 3 Django on `ubuntu-latest`):**
+- **Evaluation of `v0.6.2` candidate (`2026-12-19`, Round 5, [eval/holdout_round5.md](eval/holdout_round5.md): 4 Flask, 3 FastAPI, 3 Django on `ubuntu-latest`):**
   - `9/10` scans completed cleanly (`is_complete=True`; `Parallels/rq-dashboard` failed AST parsing on Python 2 `print` syntax in `fabfile.py:85`). Across all 10 repos: `202` total findings, `7` `HIGH`+`CRITICAL`, `18` `MEDIUM`. Checking all `7` `HIGH`+`CRITICAL` findings yielded `1` true positive (`CFG002` wildcard CORS with credentials in `JMS1717/8mb.local`) and `6` false alarms (`SEC001`×3 dev keys in `local_data/`, `CFG001`×1 local `server.py`, `SAST001`×2 `quote_ident()`-escaped SQL in `coleifer/sqlite-web`) — **`85.7%` false alarm rate** (still well above `30%`). Checking all `18` `MEDIUM` findings yielded `13` true positives (`CFG003`×12, `SEC007`×1 hardcoded Flask `SECRET_KEY`) and `5` false alarms (`SEC007`×2, `SEC006`×1, `SAST001`×2) — `27.8%` FA.
+  - *Per-repo gate outcome (Round 5):* **`7/10`** repos had **no `HIGH`/`CRITICAL` findings** (`6` passed cleanly with exit `0`; `Parallels/rq-dashboard` exited `3` due to Python 2 syntax), **`2/10`** had **only false alarms** (`simple-login/app`, `coleifer/sqlite-web`), and **`1/10`** had **a true finding** (`JMS1717/8mb.local`).
 - **Planted-secret recall benchmarks (runtime-random synthetic secrets across 5-repo copies):**
   - *Round 1 (`25` secrets across `AWS`, `GitHub`, PEM private keys, DB URLs, annotated `settings`, `.github` workflows, `docs/README.md`, and `tests/`):* `24/25` (`96.0%`); the single miss (`DATABASE_URL` in `docs/README.md`) was subsequently fixed to report at `LOW` severity.
   - *Round 2 (`40` secrets via `eval/recall_round2_generator.py --seed 2026` across concatenated secrets, `.md` DB URLs, `Dockerfile` `ENV`, JS/TS, JSON, TOML, YAML, `.properties`, `.ipynb` notebooks, and 6–11 char low-entropy passwords):* `33/40` (`82.5%`) on the independent run prior to fixing the `.ipynb` / `Dockerfile` / short-password misses, and `40/40` (`100.0%`) after fixing what that generator found (with non-production paths calibrated to `LOW` and 6–11 char plausible `SEC007` values reported at `MEDIUM`).

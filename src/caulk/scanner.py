@@ -44,7 +44,7 @@ _TEST_FIXTURE_DIRS = frozenset(
     }
 )
 _TEST_FIXTURE_FILES = frozenset({"tests.py", "test.py", "testing.py", "conftest.py"})
-_MIGRATION_DIRS = frozenset({"migrations", "alembic", "versions"})
+_MIGRATION_DIRS = frozenset({"migrations", "alembic"})
 _CFG001_DEV_DIRS = frozenset(
     {"example", "examples", "example_app", "sample", "samples", "demo", "demos"}
 )
@@ -187,7 +187,10 @@ def adjust_finding_severity_and_confidence(finding: Finding) -> tuple[Severity, 
         if finding.rule_id == "SEC003" and adj_severity > Severity.MEDIUM:
             adj_severity = Severity.MEDIUM
 
-    if finding.rule_id == "SAST001" and any(d in _MIGRATION_DIRS for d in dirs):
+    is_migration_path = any(d in _MIGRATION_DIRS for d in dirs) or any(
+        dirs[i] in _MIGRATION_DIRS and dirs[i + 1] == "versions" for i in range(len(dirs) - 1)
+    )
+    if finding.rule_id == "SAST001" and is_migration_path:
         adj_confidence = Confidence.LOW
         if adj_severity > Severity.LOW:
             adj_severity = Severity.LOW
