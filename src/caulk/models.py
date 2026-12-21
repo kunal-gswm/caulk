@@ -338,7 +338,7 @@ def summarize_scan_errors(errors: list[str], max_examples: int = 5) -> list[str]
     if len(ast_raw) <= 1:
         return list(errors)
 
-    examples = ", ".join(ast_paths[:max_examples])
+    examples = ", ".join(sorted(ast_paths)[:max_examples])
     remaining = len(ast_paths) - max_examples
     suffix = f", +{remaining} more (full list in JSON)" if remaining > 0 else " (full list in JSON)"
     summary_line = f"AST parsing failed for {len(ast_raw)} file(s): {examples}{suffix}"
