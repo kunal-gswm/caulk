@@ -114,14 +114,20 @@ class ScanContext:
                 f"AST parsing failed for {file.rel_path}: maximum recursion depth exceeded (RecursionError)"
             )
         except SyntaxError as err:
-            py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
-            detail = f" ({err.msg})" if err.msg else ""
-            if err.msg == "multiple exception types must be parenthesized":
-                detail = f" ({err.msg}; PEP 758 syntax requires Python 3.14+)"
-            self.record_diagnostic(
-                f"AST parsing failed for {file.rel_path}: syntax error on line {err.lineno or 0} "
-                f"under Python {py_ver}{detail}"
-            )
+            if "{%" in text or "{{" in text:
+                self.record_diagnostic(
+                    f"Skipped Jinja-templated Python file {file.rel_path}: "
+                    f"syntax error on line {err.lineno or 0} with template markers"
+                )
+            else:
+                py_ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+                detail = f" ({err.msg})" if err.msg else ""
+                if err.msg == "multiple exception types must be parenthesized":
+                    detail = f" ({err.msg}; PEP 758 syntax requires Python 3.14+)"
+                self.record_diagnostic(
+                    f"AST parsing failed for {file.rel_path}: syntax error on line {err.lineno or 0} "
+                    f"under Python {py_ver}{detail}"
+                )
         except (ValueError, TypeError) as err:
             self.record_diagnostic(f"AST parsing failed for {file.rel_path}: {type(err).__name__}")
 

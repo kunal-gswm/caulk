@@ -112,6 +112,7 @@ def _emit_report_and_exit(
     summary_only: bool = False,
     no_pdf: bool = False,
     pdf_path: Path | None = None,
+    allow_incomplete: bool = False,
 ) -> None:
     """Emit scan report in requested format and exit with deterministic code."""
     if format == OutputFormat.JSON:
@@ -201,7 +202,9 @@ def _emit_report_and_exit(
     if result.has_findings_above(fail_threshold):
         raise typer.Exit(code=EXIT_FINDINGS_BREACH_THRESHOLD)
 
-    if not result.summary.is_complete or result.errors:
+    if (not result.summary.is_complete or result.errors) and not (
+        allow_incomplete or result.summary.allow_incomplete
+    ):
         raise typer.Exit(code=EXIT_EXECUTION_ERROR)
 
     raise typer.Exit(code=EXIT_SUCCESS_CLEAN)
@@ -352,6 +355,13 @@ def scan_command(
             help="Ignore any .caulk-baseline.json file in the target directory.",
         ),
     ] = False,
+    allow_incomplete: Annotated[
+        bool,
+        typer.Option(
+            "--allow-incomplete",
+            help="Exit based on findings only even when the scan is incomplete (still marks is_complete=false).",
+        ),
+    ] = False,
 ) -> None:
     """Scan a project directory for security vulnerabilities and misconfigurations."""
     # 1. Validate target directory
@@ -427,6 +437,9 @@ def scan_command(
             err_console.print(f"[bold red]Baseline Error:[/bold red] {err}")
             raise typer.Exit(code=EXIT_USAGE_ERROR) from err
 
+    if allow_incomplete:
+        caulk_config.allow_incomplete = True
+
     # 4. Execute scan
     try:
         scanner = CaulkScanner(
@@ -448,6 +461,7 @@ def scan_command(
         output=output,
         fail_threshold=caulk_config.fail_threshold,
         announce_saved=True,
+        allow_incomplete=caulk_config.allow_incomplete,
     )
 
 
@@ -646,6 +660,13 @@ def history_scan_command(
             help="Disable interactive progress display.",
         ),
     ] = False,
+    allow_incomplete: Annotated[
+        bool,
+        typer.Option(
+            "--allow-incomplete",
+            help="Exit based on findings only even when the scan is incomplete (still marks is_complete=false).",
+        ),
+    ] = False,
 ) -> None:
     """Scan Git repository history for exposed secrets and credentials."""
     target_resolved = target.resolve()
@@ -703,6 +724,9 @@ def history_scan_command(
         err_console.print(f"[bold red]Error parsing --max-blob-size:[/bold red] {err}")
         raise typer.Exit(code=EXIT_USAGE_ERROR) from err
 
+    if allow_incomplete:
+        caulk_config.allow_incomplete = True
+
     def _on_progress(commits: int, findings_count: int) -> None:
         if not no_progress and format == OutputFormat.TEXT and sys.stderr.isatty():
             sys.stderr.write(
@@ -735,6 +759,7 @@ def history_scan_command(
         output=output,
         fail_threshold=fail_threshold,
         announce_saved=False,
+        allow_incomplete=caulk_config.allow_incomplete,
     )
 
 

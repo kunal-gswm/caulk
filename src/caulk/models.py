@@ -285,6 +285,7 @@ class ScanSummary:
     baseline_unverified_count: int = 0
     baseline_unverified: list[dict[str, str]] = field(default_factory=list)
     is_complete: bool = True
+    allow_incomplete: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -317,3 +318,28 @@ class ScanResult:
 
     def to_json(self, indent: int = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent, sort_keys=True)
+
+
+_AST_ERROR_PREFIX = "AST parsing failed for "
+
+
+def summarize_scan_errors(errors: list[str], max_examples: int = 5) -> list[str]:
+    """Collapse multiple AST parse failures into a single summary line with example paths."""
+    ast_paths: list[str] = []
+    ast_raw: list[str] = []
+    others: list[str] = []
+    for err in errors:
+        if err.startswith(_AST_ERROR_PREFIX):
+            ast_raw.append(err)
+            ast_paths.append(err[len(_AST_ERROR_PREFIX) :].split(": ", 1)[0])
+        else:
+            others.append(err)
+
+    if len(ast_raw) <= 1:
+        return list(errors)
+
+    examples = ", ".join(sorted(ast_paths)[:max_examples])
+    remaining = len(ast_paths) - max_examples
+    suffix = f", +{remaining} more (full list in JSON)" if remaining > 0 else " (full list in JSON)"
+    summary_line = f"AST parsing failed for {len(ast_raw)} file(s): {examples}{suffix}"
+    return [summary_line, *others]

@@ -140,7 +140,11 @@ def test_sec002_and_sec005_stay_undowngraded_and_sast002_e2e(tmp_path: Path) -> 
         sev, _ = adjust_finding_severity_and_confidence(
             _make_finding(rule_id, "tests/test_keys.py", orig, FindingCategory.SECRET)
         )
-        assert sev == orig
+        assert sev == Severity.MEDIUM
+        prod_sev, _ = adjust_finding_severity_and_confidence(
+            _make_finding(rule_id, "src/keys.py", orig, FindingCategory.SECRET)
+        )
+        assert prod_sev == orig
 
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_cmd.py").write_text(
