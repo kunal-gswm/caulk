@@ -51,7 +51,7 @@ Caulk combines six focused inspection capabilities in a single CLI (`caulk-secur
 
 ## 3. Installation
 
-Caulk requires **Python 3.11 or newer** (tested on Python `3.11`, `3.12`, and `3.13`).
+Caulk requires **Python 3.11 or newer** (tested on Python `3.11`, `3.12`, `3.13`, and `3.14`).
 
 ```bash
 pip install caulk-security
@@ -183,7 +183,7 @@ caulk-security scan . --baseline path/to/baseline.json
 
 - **Formats:** Terminal (`Rich` panels), deterministic JSON ([sample-report.json](examples/demo/sample-report.json)), and SARIF 2.1.0 ([sample-report.sarif](examples/demo/sample-report.sarif)).
 - **Severity levels & tiers:** `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`.
-  - **Format-based secret rules (`SEC001`, `SEC002`, `SEC003`, `SEC005`, `SEC009`), SAST with traced input (`SAST001`–`SAST004`), and high-risk misconfigurations (`CFG001`, `CFG002`, `CFG004`):** Reported at `HIGH` or `CRITICAL` and fail the default `HIGH` CI gate.
+  - **Format-based secret rules (`SEC001`, `SEC002`, `SEC003`, `SEC005`, `SEC009`), SAST with traced input (`SAST001`–`SAST004`), and high-risk misconfigurations (`CFG001`, `CFG002`, `CFG004`):** Reported at `HIGH` or `CRITICAL` and fail the default `HIGH` CI gate. In test/fixture paths (`tests/`, `unittests/`, `__tests__/`, `*_test.go`, `scans/` under test paths, etc.), format-based provider tokens (`SEC002`, `SEC003`, `SEC005`, `SEC009`) are capped at `MEDIUM` so they stay visible without failing a `HIGH` gate; production `src/` paths keep their original severity.
   - **Name-based & heuristic secret rules (`SEC004`, `SEC006`, `SEC007`, `SEC008`):** Capped at `MEDIUM` severity and `MEDIUM` confidence (and downgraded to `LOW` in non-production paths). **Name-based findings are advisory**—they are surfaced for review and reporting, and do not fail a `HIGH` gate unless `--severity-threshold MEDIUM` is requested.
   - **Parameter-only SQL (`SAST001`) & missing container `USER` (`CFG003`):** Reported at `MEDIUM` severity.
 - **Finding classifications:** Web and log findings distinguish `verified_vulnerability`, `configuration_weakness`, and `suspicious_indicator` (log entries alone never claim compromise occurred).
@@ -194,7 +194,7 @@ caulk-security scan . --baseline path/to/baseline.json
 | `0` | Complete scan; no findings meet or exceed `--severity-threshold`. |
 | `1` | Findings meet or exceed `--severity-threshold`. |
 | `2` | Invalid CLI usage, bad URL/target, or invalid `.caulk.toml`. |
-| `3` | Incomplete scan or execution error (e.g., shallow clone, 5xx inconclusive checks, DNS/read failure). |
+| `3` | Incomplete scan or execution error (e.g., shallow clone, 5xx inconclusive checks, DNS/read failure). Pass `--allow-incomplete` (or `allow_incomplete = true` in a trusted `.caulk.toml`) to exit on findings only (`0` when clean) while still marking `is_complete: false`. Terminal and step-summary outputs collapse multiple AST parse errors to a single summary line with up to 5 example paths (full list in JSON). |
 
 ---
 
@@ -243,7 +243,7 @@ When setting `scan-history: true`, configure `actions/checkout` with `fetch-dept
 | `severity-threshold` | `HIGH` | `CRITICAL`..`INFO` | `findings-count` | Total findings detected |
 | `check-vulns` | `false` | `true`, `false` | `report-path` | Path to generated JSON report |
 | `scan-history` | `false` | `true`, `false` | | |
-| `python-version` | `3.12` | `3.11`, `3.12`, `3.13` | | |
+| `python-version` | `3.12` | `3.11`, `3.12`, `3.13`, `3.14` | | |
 | `config` | `""` | External `.caulk.toml` path | | Trusted config outside PR checkout |
 | `baseline` | `""` | External `.caulk-baseline.json` path | | Trusted baseline outside PR checkout |
 
@@ -264,7 +264,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/threat-model.md](docs
 
 ## 10. Testing & Verification
 
-The repository test suite currently includes **384 tests** (`88%` statement coverage) across Ubuntu and Windows on Python `3.11`, `3.12`, and `3.13`:
+The repository test suite currently includes **410 tests** across Ubuntu and Windows on Python `3.11`, `3.12`, `3.13`, and `3.14`:
 
 ```bash
 uv run pytest --cov=caulk --cov-report=term-missing
@@ -295,11 +295,18 @@ uv run mypy src
 - **Evaluation of `v0.6.2` candidate (`2026-12-19`, Round 5, [eval/holdout_round5.md](eval/holdout_round5.md): 4 Flask, 3 FastAPI, 3 Django on `ubuntu-latest`):**
   - `9/10` scans completed cleanly (`is_complete=True`; `Parallels/rq-dashboard` failed AST parsing on Python 2 `print` syntax in `fabfile.py:85`). Across all 10 repos: `202` total findings, `7` `HIGH`+`CRITICAL`, `18` `MEDIUM`. Checking all `7` `HIGH`+`CRITICAL` findings yielded `1` true positive (`CFG002` wildcard CORS with credentials in `JMS1717/8mb.local`) and `6` false alarms (`SEC001`×3 dev keys in `local_data/`, `CFG001`×1 local `server.py`, `SAST001`×2 `quote_ident()`-escaped SQL in `coleifer/sqlite-web`) — **`85.7%` false alarm rate** (still well above `30%`). Checking all `18` `MEDIUM` findings yielded `13` true positives (`CFG003`×12, `SEC007`×1 hardcoded Flask `SECRET_KEY`) and `5` false alarms (`SEC007`×2, `SEC006`×1, `SAST001`×2) — `27.8%` FA.
   - *Per-repo gate outcome (Round 5):* **`7/10`** repos had **no `HIGH`/`CRITICAL` findings** (`6` passed cleanly with exit `0`; `Parallels/rq-dashboard` exited `3` due to Python 2 syntax), **`2/10`** had **only false alarms** (`simple-login/app`, `coleifer/sqlite-web`), and **`1/10`** had **a true finding** (`JMS1717/8mb.local`).
+- **Evaluation of `v0.7.0` (`2026-12-20`, Round 6, [eval/holdout_round6.md](eval/holdout_round6.md): 4 Flask, 3 FastAPI, 3 Django on `ubuntu-latest`):**
+  - `6/10` scans completed cleanly (`is_complete=True`; `authentik`, `horilla`, `onyx`, and `openhands` hit oversized files or Python 3.14 syntax). Checking all `19` `HIGH`+`CRITICAL` findings yielded `5` true positives (`CFG002`×2, `CFG001`×1, `CFG004`×1, `SEC001`×1 in `agenta` `webidentity.py`) and `14` false alarms (`SEC009`×6, `SAST004`×4, `SEC002`×2, `CFG001`×1, `SEC001`×1 in `authentik` Rust unit test `token.rs`) — **`73.7%` FA** (`0` unsure).
+  - *Per-repo gate outcome (Round 6, `HIGH` threshold):* **`4/10`** repos had **no `HIGH`/`CRITICAL` findings** (`3` clean exit `0`: `pgadmin4`, `microblog`, `lemur`; `1` incomplete exit `3`: `horilla`), **`3/10`** failed **for false alarms only** (`authentik`, `onyx`, `pretix`), and **`3/10`** failed **with at least one true finding** (`agenta`, `openhands`, `pyload`).
+- **Evaluation of `fix/round6-noise` (`2026-12-21`, Round 7, [eval/holdout_round7.md](eval/holdout_round7.md): 4 Flask, 3 FastAPI, 3 Django on `ubuntu-latest`):**
+  - `5/10` scans completed cleanly (`is_complete=True`: `jumpserver`, `flasky`, `docker-flask-example`, `OctoPrint`, `FileCodeBox`; `awx`, `superset`, `mcp-context-forge`, `weblate` had `> 5 MB` files, and `polar` had Jinja2-templated `.py` files and was re-run on Python `3.14` after `3.13` AST errors). Across all 10 repos: `12` `HIGH`+`CRITICAL` findings (`CFG001`×3, `SAST004`×4, `SEC001`×2, `CFG002`×2, `SEC003`×1) and `100` `MEDIUM` findings. Checking all `12` `HIGH`+`CRITICAL` findings yielded `2` true positives (`CFG001` in `awx/settings/defaults.py`, `SAST004` in `awxkit/cli/resource.py`) and `10` false alarms (`SAST004`×3, `SEC001`×2 in `jsencrypt` JS bundles, `CFG001`×2, `CFG002`×2, `SEC003`×1 in `docs/`) — **`83.3%` FA**. A `random.Random(42)` sample of `20` `MEDIUM` findings yielded `3` true positives (`CFG003`×2, `SEC007`×1), `15` false alarms (`83.3%` of decided / `75.0%` overall), and `2` unsure (`SAST001` in Superset engine specs).
+  - *Per-repo gate outcome (Round 7, `HIGH` threshold):* **`3/10`** repos had **no `HIGH`/`CRITICAL` findings** (`2` clean exit `0`: `docker-flask-example`, `OctoPrint`; `1` incomplete exit `3`: `superset`), **`6/10`** failed **for false alarms only** (`mcp-context-forge`, `jumpserver`, `flasky`, `polar`, `FileCodeBox`, `weblate`), and **`1/10`** failed **with at least one true finding** (`awx`).
+  - *Round 6 context rerun (not independent, for context):* Re-running [eval/holdout_round6.md](eval/holdout_round6.md) on `fix/round6-noise` (with `authentik` on Python `3.14`) reduced `HIGH`+`CRITICAL` findings from `19` to `12` (`SEC009`×6 in test paths capped at `MEDIUM`, `SAST004`×1 local `SafeLoader` subclass resolved), with `86` `MEDIUM` findings (`5/10` clean `is_complete=True`).
 - **Planted-secret recall benchmarks (runtime-random synthetic secrets across 5-repo copies):**
   - *Round 1 (`25` secrets across `AWS`, `GitHub`, PEM private keys, DB URLs, annotated `settings`, `.github` workflows, `docs/README.md`, and `tests/`):* `24/25` (`96.0%`); the single miss (`DATABASE_URL` in `docs/README.md`) was subsequently fixed to report at `LOW` severity.
   - *Round 2 (`40` secrets via `eval/recall_round2_generator.py --seed 2026` across concatenated secrets, `.md` DB URLs, `Dockerfile` `ENV`, JS/TS, JSON, TOML, YAML, `.properties`, `.ipynb` notebooks, and 6–11 char low-entropy passwords):* `33/40` (`82.5%`) on the independent run prior to fixing the `.ipynb` / `Dockerfile` / short-password misses, and `40/40` (`100.0%`) after fixing what that generator found (with non-production paths calibrated to `LOW` and 6–11 char plausible `SEC007` values reported at `MEDIUM`).
   - *What these recall tests did not cover:* Cross-file secret assembly, base64/hex-encoded or obfuscated secrets, secrets assigned to non-credential variable names, binary/compressed files, and secrets hidden in files over `5 MB` behind `%PDF-` / `%!PS-Adobe-` headers.
-- **Python AST SAST:** Intraprocedural only (with bounded in-module helper propagation); cross-file taint tracing, cross-module call graphs, dynamic dispatch, and `getattr`/`setattr` reflection are out of scope. Parameter-only SQL findings without traced user input are reported at `MEDIUM` severity. AST parsing uses the running Python interpreter (`3.11`–`3.13`), so repositories using newer syntax (such as PEP 758 unparenthesized `except A, B:` requiring Python `3.14+`, seen in `readthedocs/readthedocs.org`) fail `ast.parse()` on `3.11`–`3.13` and mark the scan incomplete.
+- **Python AST SAST:** Intraprocedural only (with bounded in-module helper propagation); cross-file taint tracing, cross-module call graphs, dynamic dispatch, and `getattr`/`setattr` reflection are out of scope. Parameter-only SQL findings without traced user input are reported at `MEDIUM` severity. AST parsing uses the running Python interpreter (`3.11`–`3.14`), so repositories using newer syntax (such as PEP 758 unparenthesized `except A, B:` requiring Python `3.14+`, seen in `readthedocs/readthedocs.org`) fail `ast.parse()` on `3.11`–`3.13` and mark the scan incomplete.
 - **Dependency advisories:** Disabled by default (`--check-vulns` required for `DEP003`); availability depends on `api.osv.dev`.
 - **Legacy TLS probing (`WEB005`):** Probing `TLSv1` / `TLSv1.1` depends on whether the host's OpenSSL build permits legacy client handshakes.
 - **Web crawling:** Unauthenticated, read-only, same-origin, and bounded by `--max-pages` / `--max-depth`.
