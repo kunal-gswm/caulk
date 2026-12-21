@@ -27,7 +27,6 @@ from caulk.rules.python_sast import (
 from caulk.rules.registry import RuleRegistry, registry
 from caulk.rules.secrets import (
     AWSAccessKeyRule,
-    BrowserExposedSecretRule,
     DatabaseConnectionStringRule,
     GitHubTokenRule,
     GoogleAPIKeyRule,
@@ -50,7 +49,6 @@ DEFAULT_RULES: list[Rule] = [
     HardcodedCredentialAssignmentRule(),
     SensitiveEnvFileRule(),
     ProviderTokenRule(),
-    BrowserExposedSecretRule(),
     # Configuration rules
     DebugModeRule(),
     PermissiveCORSRule(),

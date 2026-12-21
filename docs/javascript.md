@@ -1,6 +1,6 @@
 # Caulk JS/TS & npm Spike: Inventory, Design, Parser Benchmark & Evaluation Plan
 
-Status: **Implementation & Holdout Evaluation** (`NPM001`–`NPM003` and `SEC010` implemented stdlib-only; `JS001`–`JS005` cut; `NPM004` skipped).
+Status: **Implemented (`NPM001`–`NPM003`, stdlib-only)** — `JS001`–`JS005` cut; `NPM004` skipped; `SEC010` evaluated and removed after post-fix rerun showed `0` true positives (`1` FA on `vite-envs.d.ts`).
 
 ---
 

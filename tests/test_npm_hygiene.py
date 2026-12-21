@@ -1,19 +1,14 @@
-"""Tests for NPM001-NPM003 manifest/lockfile rules and SEC010 browser-exposed secret rule."""
+"""Tests for NPM001-NPM003 manifest/lockfile rules and non-prod notice handling."""
 
 from __future__ import annotations
 
 import json
-import secrets
 from pathlib import Path
 
 from caulk.baseline import BaselineFile, apply_baseline
 from caulk.models import Severity
 from caulk.rules.registry import registry
 from caulk.scanner import CaulkScanner
-
-
-def _rand_token(prefix: str = "tok", n_bytes: int = 12) -> str:
-    return f"{prefix}_{secrets.token_hex(n_bytes)}"
 
 
 def test_npm001_lifecycle_scripts(tmp_path: Path) -> None:
@@ -169,7 +164,14 @@ def test_npm003_lockfile_http_and_missing_integrity(tmp_path: Path) -> None:
     assert noint_f.severity == Severity.MEDIUM
     assert all(f.content for f in npm003)
     evidences = " ".join(by_ev.keys())
-    for excluded in ("git-ssh-pkg", "git-https-pkg", "codeload-pkg", "safe-pkg", "local-file", "ws-link"):
+    for excluded in (
+        "git-ssh-pkg",
+        "git-https-pkg",
+        "codeload-pkg",
+        "safe-pkg",
+        "local-file",
+        "ws-link",
+    ):
         assert excluded not in evidences
 
     # Lockfile v1 git dependency must NOT fire
@@ -214,15 +216,15 @@ def test_npm003_yarn_and_pnpm_http_tarballs(tmp_path: Path) -> None:
     yc.mkdir()
     (yc / "package.json").write_text('{"name":"yc","version":"1.0.0"}', encoding="utf-8")
     (yc / "yarn.lock").write_text(
-        '# yarn lockfile v1\n\n'
-        'bad-pkg@^1.0.0:\n'
+        "# yarn lockfile v1\n\n"
+        "bad-pkg@^1.0.0:\n"
         '  version "1.0.0"\n'
         '  resolved "http://registry.yarnpkg.com/bad-pkg/-/bad-pkg-1.0.0.tgz#deadbeef"\n'
-        '  integrity sha512-abc==\n'
-        'good-pkg@^1.0.0:\n'
+        "  integrity sha512-abc==\n"
+        "good-pkg@^1.0.0:\n"
         '  version "1.0.0"\n'
         '  resolved "https://registry.yarnpkg.com/good-pkg/-/good-pkg-1.0.0.tgz#cafebabe"\n'
-        '  integrity sha512-def==\n',
+        "  integrity sha512-def==\n",
         encoding="utf-8",
     )
     yc_hits = [f for f in CaulkScanner().scan(yc).findings if f.rule_id == "NPM003"]
@@ -235,12 +237,12 @@ def test_npm003_yarn_and_pnpm_http_tarballs(tmp_path: Path) -> None:
     yb.mkdir()
     (yb / "package.json").write_text('{"name":"yb","version":"1.0.0"}', encoding="utf-8")
     (yb / "yarn.lock").write_text(
-        '__metadata:\n  version: 8\n\n'
+        "__metadata:\n  version: 8\n\n"
         '"berry-bad@npm:^1.0.0":\n'
-        '  version: 1.0.0\n'
+        "  version: 1.0.0\n"
         '  resolved: "http://registry.yarnpkg.com/berry-bad/-/berry-bad-1.0.0.tgz"\n'
         '"berry-good@npm:^1.0.0":\n'
-        '  version: 1.0.0\n'
+        "  version: 1.0.0\n"
         '  resolution: "berry-good@npm:1.0.0"\n',
         encoding="utf-8",
     )
@@ -267,68 +269,10 @@ def test_npm003_yarn_and_pnpm_http_tarballs(tmp_path: Path) -> None:
     assert "pnpm-bad" in pn_hits[0].evidence
 
 
-def test_sec010_browser_exposed_secrets_and_exclusions(tmp_path: Path) -> None:
-    secret_a = _rand_token("sec", 10)
-    secret_b = _rand_token("jwt", 10)
-    fake_fb_key = "AIza" + "SyDummyTestKey1234567890abcdefghij"
-    fake_pk_live = "pk_live_" + "1234567890abcdefghijklmnop"
-    fake_pk_test = "pk_test_" + "1234567890abcdefghijklmnop"
-    fake_posthog = "phc_" + "1234567890abcdefghijklmnopqrstuv"
-    fake_mapbox = "pk.eyJ1IjoiZXhhbXBsZSIsImEiOiJ0ZXN0In0.sig123456"
-
-    src_dir = tmp_path / "src"
-    src_dir.mkdir()
-    (src_dir / "env.ts").write_text(
-        "\n".join(
-            [
-                f'const a = "NEXT_PUBLIC_API_SECRET={secret_a}";',
-                f'export const VITE_ADMIN_TOKEN = "{secret_b}";',
-                f'export const REACT_APP_STRIPE_KEY = "{fake_pk_live}";',
-                f'export const NEXT_PUBLIC_STRIPE_TEST = "{fake_pk_test}";',
-                f'export const NEXT_PUBLIC_FIREBASE_API_KEY = "{fake_fb_key}";',
-                'export const NEXT_PUBLIC_SENTRY_DSN = "https://1234567890abcdef@o123.ingest.sentry.io/456";',
-                f'export const VITE_POSTHOG_TOKEN = "{fake_posthog}";',
-                f'export const PUBLIC_MAPBOX_TOKEN = "{fake_mapbox}";',
-                'export const NEXT_PUBLIC_APP_NAME = "MyWebApp";',
-                f'const invite_token = "{secret_a}";',
-                f'const website_secret = "{secret_b}";',
-                f'const my_vite_key = "{secret_a}";',
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    test_dir = tmp_path / "tests"
-    test_dir.mkdir()
-    (test_dir / "env.test.ts").write_text(
-        f'export const PUBLIC_JWT_SECRET = "{secret_a}";\n',
-        encoding="utf-8",
-    )
-
-    res = CaulkScanner().scan(tmp_path)
-    sec010 = [f for f in res.findings if f.rule_id == "SEC010"]
-    prod_hits = [f for f in sec010 if f.file_path == "src/env.ts"]
-    test_hits = [f for f in sec010 if f.file_path == "tests/env.test.ts"]
-
-    assert len(prod_hits) == 2
-    assert all(f.severity == Severity.MEDIUM for f in prod_hits)
-    assert all(f.content for f in prod_hits)
-    assert all(secret_a not in f.evidence and secret_b not in f.evidence for f in prod_hits)
-
-    # Path calibration downgrades tests/ to LOW
-    assert len(test_hits) == 1
-    assert test_hits[0].severity == Severity.LOW
-
-    # Baseline fingerprint works
-    bl = BaselineFile.from_findings(sec010)
-    outcome = apply_baseline(sec010, bl)
-    assert outcome.baselined_count == 3
-
-
 def test_npm_rules_registered() -> None:
     rule_ids = {r.rule_id for r in registry.filter_rules()}
-    assert {"NPM001", "NPM002", "NPM003", "SEC010"}.issubset(rule_ids)
+    assert {"NPM001", "NPM002", "NPM003"}.issubset(rule_ids)
+    assert "SEC010" not in rule_ids
 
 
 def test_non_prod_oversized_and_unparseable_files_are_notices(tmp_path: Path) -> None:

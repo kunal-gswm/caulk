@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **npm Manifest & Lockfile Hygiene (`NPM001`–`NPM003`):** Added stdlib-only checks for suspicious npm lifecycle scripts (`NPM001`, `MEDIUM`), non-registry git/HTTP/tarball dependency specs (`NPM002`, `MEDIUM` / `LOW` when commit-SHA-pinned), and cleartext `http://` or integrity-less `package-lock.json` / `npm-shrinkwrap.json` entries (`NPM003`, `HIGH`).
-- **Browser-Exposed Secret Detection (`SEC010`):** Added `MEDIUM` advisory rule for secret-named `NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`, and `PUBLIC_` variables with exclusions for known public client key formats and non-production path calibration (`LOW`).
+- **npm Manifest & Lockfile Hygiene (`NPM001`–`NPM003`):** Added stdlib-only checks for suspicious npm lifecycle scripts (`NPM001`, `MEDIUM`), non-registry git/HTTP/tarball dependency specs (`NPM002`, `MEDIUM` / `LOW` when commit-SHA-pinned), and cleartext `http://` tarball URLs (`HIGH` across `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, and `pnpm-lock.yaml`) or missing `integrity` on `https://` registry tarballs (`MEDIUM` in `package-lock.json` / `npm-shrinkwrap.json`).
+- **Non-Production Oversized/Unparseable Notices:** Oversized (`> 5 MB`) or unparseable files under non-production test/fixture paths (`tests/`, `fixtures/`, `__tests__/`, `testdata/`, etc.) are now recorded as notices in `checks_not_performed` rather than marking the scan incomplete (`is_complete=false`).
 
 ---
 
