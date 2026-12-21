@@ -295,3 +295,42 @@ def test_non_prod_oversized_and_unparseable_files_are_notices(tmp_path: Path) ->
     res_prod = CaulkScanner().scan(tmp_path)
     assert res_prod.summary.is_complete is False
     assert any("prod_broken.py" in e for e in res_prod.errors)
+
+
+def test_sec001_local_data_downgraded_and_src_stays_critical(tmp_path: Path) -> None:
+    pem_material = (
+        "-----BEGIN PRIVATE KEY-----\n"
+        + ("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj\n" * 3)
+        + "-----END PRIVATE KEY-----\n"
+    )
+    (tmp_path / "local_data").mkdir()
+    (tmp_path / "local_data" / "dev.pem").write_text(pem_material, encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "prod.pem").write_text(pem_material, encoding="utf-8")
+
+    res = CaulkScanner().scan(tmp_path)
+    sec001 = {f.file_path: f for f in res.findings if f.rule_id == "SEC001"}
+    assert sec001["local_data/dev.pem"].severity == Severity.LOW
+    assert sec001["src/prod.pem"].severity == Severity.CRITICAL
+
+
+def test_sast001_quote_ident_and_sql_identifier_sanitizers(tmp_path: Path) -> None:
+    (tmp_path / "queries.py").write_text(
+        "from flask import request\n"
+        "from psycopg2 import sql\n\n"
+        "def safe_quote_ident(cursor, tbl):\n"
+        '    cursor.execute(f"SELECT * FROM {quote_ident(tbl)}")\n\n'
+        "def safe_sql_identifier(cursor):\n"
+        '    t = request.args.get("table")\n'
+        '    cursor.execute(sql.SQL("SELECT * FROM {}").format(sql.Identifier(t)))\n\n'
+        "def unsafe_control(cursor):\n"
+        '    t = request.args.get("table")\n'
+        '    cursor.execute(f"SELECT * FROM {t}")\n',
+        encoding="utf-8",
+    )
+
+    res = CaulkScanner().scan(tmp_path)
+    sast001 = [f for f in res.findings if f.rule_id == "SAST001"]
+    assert len(sast001) == 1
+    assert sast001[0].line_number == 13
+    assert sast001[0].severity == Severity.HIGH

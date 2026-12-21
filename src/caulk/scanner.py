@@ -223,8 +223,9 @@ def adjust_finding_severity_and_confidence(finding: Finding) -> tuple[Severity, 
         if adj_severity > Severity.LOW:
             adj_severity = Severity.LOW
 
-    if finding.rule_id in _NON_PROD_SECRET_RULE_IDS and is_non_production_secret_path(
-        finding.file_path
+    if finding.rule_id in _NON_PROD_SECRET_RULE_IDS and (
+        is_non_production_secret_path(finding.file_path)
+        or (finding.rule_id == "SEC001" and "local_data" in dirs)
     ):
         adj_confidence = Confidence.LOW
         if adj_severity > Severity.LOW:

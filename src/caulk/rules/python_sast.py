@@ -294,11 +294,50 @@ def _is_safe_primitive_cast(node: ast.AST | None) -> bool:
     )
 
 
+def _is_sql_identifier_sanitizer(node: ast.AST | None) -> bool:
+    """Return True if node is quote_ident(...) or psycopg2/psycopg sql.Identifier(...)."""
+    if not isinstance(node, ast.Call):
+        return False
+    if isinstance(node.func, ast.Name):
+        return node.func.id in ("quote_ident", "Identifier")
+    if isinstance(node.func, ast.Attribute):
+        if node.func.attr == "quote_ident":
+            return True
+        if node.func.attr == "Identifier":
+            val = node.func.value
+            return (isinstance(val, ast.Name) and val.id == "sql") or (
+                isinstance(val, ast.Attribute) and val.attr == "sql"
+            )
+    return False
+
+
+def _is_sql_sanitized_expr(expr: ast.AST) -> bool:
+    """Return True when all dynamic interpolations in expr are wrapped in SQL identifier/primitive sanitizers."""
+    unwrapped = _unwrap_sql_query_arg(expr)
+    if _is_sql_identifier_sanitizer(unwrapped):
+        return True
+    if isinstance(unwrapped, ast.JoinedStr):
+        fvals = [v.value for v in unwrapped.values if isinstance(v, ast.FormattedValue)]
+        return bool(fvals) and all(
+            _is_sql_identifier_sanitizer(v) or _is_safe_primitive_cast(v) for v in fvals
+        )
+    if (
+        isinstance(unwrapped, ast.Call)
+        and isinstance(unwrapped.func, ast.Attribute)
+        and unwrapped.func.attr == "format"
+    ):
+        arg_vals = [*unwrapped.args, *(kw.value for kw in unwrapped.keywords)]
+        return bool(arg_vals) and all(
+            _is_sql_identifier_sanitizer(v) or _is_safe_primitive_cast(v) for v in arg_vals
+        )
+    return False
+
+
 def _references_any_var(node: ast.AST | None, var_names: set[str]) -> bool:
-    """Return True if an expression references any variable in var_names outside safe primitive casts."""
+    """Return True if an expression references any variable in var_names outside safe casts/sanitizers."""
     if node is None or not var_names:
         return False
-    if _is_safe_primitive_cast(node):
+    if _is_safe_primitive_cast(node) or _is_sql_identifier_sanitizer(node):
         return False
     if isinstance(node, ast.Name):
         return node.id in var_names
@@ -1603,6 +1642,8 @@ class PythonASTSecurityAnalyzer:
         expr_tainted = self._is_expr_tainted(
             query_arg, tainted_vars, request_names, argv_names, module_aliases
         )
+        if expr_tainted and _is_sql_sanitized_expr(query_arg):
+            expr_tainted = False
         param_sql_interpolated = (
             not expr_tainted
             and has_sql_keyword
