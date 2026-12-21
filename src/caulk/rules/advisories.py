@@ -89,6 +89,7 @@ class VulnerabilityAdvisory:
             remediation=f"1. {fix_text}\n2. Verify compatibility with existing application code.",
             references=list(self.references),
             detected_by="caulk-osv-provider",
+            content=f"{self.advisory_id}:{self.package_name}=={self.installed_version}[{self.ecosystem}]",
         )
 
 

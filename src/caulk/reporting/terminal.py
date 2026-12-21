@@ -162,6 +162,7 @@ def render_terminal_report(
         f"[dim]Active excludes:[/dim] {excludes_str}  "
         f"[dim]Disabled rules:[/dim] {disabled_str}  "
         f"[dim]Inline suppressions:[/dim] [bold]{result.summary.inline_suppressions}[/bold]  "
+        f"[dim]Suppressed by baseline:[/dim] [bold]{result.summary.baselined_count}[/bold]  "
         f"[dim]Downgraded by path:[/dim] {downgraded_str}"
     )
     con.print()
@@ -278,6 +279,34 @@ def render_terminal_report(
 
     # Summary table
     _render_summary_table(con, result)
+
+    if result.summary.baseline_fixed_count > 0:
+        con.print(f"[green]Fixed since baseline ({result.summary.baseline_fixed_count}):[/green]")
+        for fixed_entry in result.summary.baseline_fixed[:20]:
+            con.print(
+                f"  [green]• fixed[/green] [{fixed_entry.get('severity', '')}] "
+                f"{fixed_entry.get('rule_id', '')} in {fixed_entry.get('path', '')}"
+            )
+        if result.summary.baseline_fixed_count > 20:
+            con.print(
+                f"  [dim]... and {result.summary.baseline_fixed_count - 20} more fixed entry/entries.[/dim]"
+            )
+        con.print()
+
+    if result.summary.baseline_unverified_count > 0:
+        con.print(
+            f"[yellow]Baseline entries not verified (scan incomplete) ({result.summary.baseline_unverified_count}):[/yellow]"
+        )
+        for unv_entry in result.summary.baseline_unverified[:20]:
+            con.print(
+                f"  [yellow]• not verified (scan incomplete)[/yellow] [{unv_entry.get('severity', '')}] "
+                f"{unv_entry.get('rule_id', '')} in {unv_entry.get('path', '')}"
+            )
+        if result.summary.baseline_unverified_count > 20:
+            con.print(
+                f"  [dim]... and {result.summary.baseline_unverified_count - 20} more unverified entry/entries.[/dim]"
+            )
+        con.print()
 
     advisory_count = sum(
         1

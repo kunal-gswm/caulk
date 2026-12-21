@@ -308,6 +308,7 @@ class UnpinnedDependencyRule(Rule):
                                 file_path=file.rel_path,
                                 line_number=None,
                                 evidence=f"Package '{dep.name}' specified with wildcard version '{dep.version}'",
+                                content=f"npm:{dep.name}:{dep.version}",
                             )
                         )
             elif fname == "requirements.txt":
@@ -330,6 +331,7 @@ class UnpinnedDependencyRule(Rule):
                                     file_path=file.rel_path,
                                     line_number=idx,
                                     evidence=f"Unpinned Python package '{pkg_match.group(1)}' with no version constraint",
+                                    content=clean,
                                 )
                             )
             elif fname == "pyproject.toml":
@@ -342,6 +344,7 @@ class UnpinnedDependencyRule(Rule):
                                 file_path=file.rel_path,
                                 line_number=None,
                                 evidence=f"Unpinned Python package '{dep.name}' in pyproject.toml (version: '{dep.version or 'unspecified'}')",
+                                content=f"pypi:{dep.name}:{dep.version or 'unspecified'}",
                             )
                         )
 
@@ -399,6 +402,7 @@ class MissingLockfileRule(Rule):
                         file_path=pkg_file.rel_path,
                         line_number=1,
                         evidence="Found package.json without corresponding lockfile (package-lock.json / yarn.lock / pnpm-lock.yaml)",
+                        content=f"missing-lockfile:{pkg_file.rel_path}",
                     )
                 )
 

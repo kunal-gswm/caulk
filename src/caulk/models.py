@@ -167,6 +167,8 @@ class Finding:
     commit_author: str | None = None
     commit_subject: str | None = None
     classification: str | None = None
+    column: int = 0
+    content: str = field(default="", repr=False)
 
     @property
     def is_historical(self) -> bool:
@@ -277,6 +279,11 @@ class ScanSummary:
     disabled_rules: list[str] = field(default_factory=list)
     inline_suppressions: int = 0
     downgraded_by_path: dict[str, int] = field(default_factory=dict)
+    baselined_count: int = 0
+    baseline_fixed_count: int = 0
+    baseline_fixed: list[dict[str, str]] = field(default_factory=list)
+    baseline_unverified_count: int = 0
+    baseline_unverified: list[dict[str, str]] = field(default_factory=list)
     is_complete: bool = True
 
     def to_dict(self) -> dict[str, Any]:

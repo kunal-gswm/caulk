@@ -15,10 +15,19 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from caulk import __version__
+from caulk.baseline import BaselineFile, apply_baseline
 from caulk.config import CaulkConfig
 from caulk.discovery import discover_project
 from caulk.git_exec import run_git
-from caulk.models import Confidence, Finding, FindingCategory, ScanResult, ScanSummary, Severity
+from caulk.models import (
+    Confidence,
+    Finding,
+    FindingCategory,
+    ScanResult,
+    ScanSummary,
+    Severity,
+    normalize_repo_path,
+)
 from caulk.redaction import sanitize_evidence
 from caulk.rules.advisories import OSVAdvisoryProvider
 from caulk.rules.base import Rule, ScanContext
@@ -359,6 +368,7 @@ class CaulkScanner:
         check_vulns: bool | None = None,
         pr_base_ref: str | None = None,
         no_inline_suppressions: bool = False,
+        baseline: BaselineFile | None = None,
     ) -> None:
         self.config = config or CaulkConfig()
         if check_vulns is not None:
@@ -366,6 +376,7 @@ class CaulkScanner:
         self.categories = categories
         self.pr_base_ref = pr_base_ref
         self.no_inline_suppressions = no_inline_suppressions
+        self.baseline = baseline
 
     def scan(self, target_path: Path | str) -> ScanResult:
         """Execute a full deterministic scan on the target path."""
@@ -423,6 +434,8 @@ class CaulkScanner:
         )
 
         raw_findings: list[Finding] = []
+        errored_file_paths: set[str] = set()
+        has_global_error = False
 
         # 4. Run rules safely (file-by-file for file-level rules to preserve cache locality)
         file_rules: list[Rule] = []
@@ -439,6 +452,7 @@ class CaulkScanner:
                     try:
                         raw_findings.extend(rule.scan_file(file, context))
                     except Exception as err:
+                        errored_file_paths.add(normalize_repo_path(file.rel_path))
                         context.record_diagnostic(
                             f"Rule {rule.rule_id} failed on {file.rel_path}: {type(err).__name__}"
                         )
@@ -448,6 +462,7 @@ class CaulkScanner:
                 rule_findings = rule.scan_project(context)
                 raw_findings.extend(rule_findings)
             except Exception as err:
+                has_global_error = True
                 errors.append(f"Rule {rule.rule_id} encountered an error: {err}")
 
         # 5. Optional advisory dependency scan
@@ -455,6 +470,8 @@ class CaulkScanner:
             dep_scanner = DependencyVulnerabilityScanner(provider=OSVAdvisoryProvider())
             dep_findings, dep_errors = dep_scanner.run(context)
             raw_findings.extend(dep_findings)
+            if dep_errors:
+                has_global_error = True
             errors.extend(dep_errors)
         else:
             checks_not_performed.append(
@@ -522,6 +539,8 @@ class CaulkScanner:
                 fingerprint=f.fingerprint,
                 detected_by=f.detected_by,
                 status=f.status,
+                column=f.column,
+                content=f.content,
             )
             sanitized_findings.append(cleaned_finding)
 
@@ -543,6 +562,40 @@ class CaulkScanner:
                 x.rule_id,
             ),
         )
+
+        # 8b. Apply baseline if configured
+        is_complete = not bool(errors)
+        scanned_paths = {normalize_repo_path(f.rel_path) for f in inventory.files}
+        skipped_paths = {normalize_repo_path(s.rel_path) for s in inventory.skipped}
+        unverified_paths = skipped_paths | errored_file_paths
+
+        baselined_count = 0
+        baseline_fixed: list[dict[str, str]] = []
+        baseline_unverified: list[dict[str, str]] = []
+        if self.baseline is not None:
+            outcome = apply_baseline(sorted_findings, self.baseline)
+            sorted_findings = outcome.active_findings
+            baselined_count = outcome.baselined_count
+            for entry in outcome.fixed_entries:
+                entry_dict = {
+                    "fingerprint": entry.fingerprint,
+                    "rule_id": entry.rule_id,
+                    "path": entry.path,
+                    "severity": entry.severity.value,
+                }
+                entry_norm = normalize_repo_path(entry.path)
+                if not is_complete and (
+                    has_global_error
+                    or entry_norm in unverified_paths
+                    or entry_norm not in scanned_paths
+                ):
+                    baseline_unverified.append(
+                        {**entry_dict, "status": "not verified (scan incomplete)"}
+                    )
+                else:
+                    baseline_fixed.append(entry_dict)
+        baseline_fixed_count = len(baseline_fixed)
+        baseline_unverified_count = len(baseline_unverified)
 
         duration = time.perf_counter() - start_time
 
@@ -573,7 +626,12 @@ class CaulkScanner:
             disabled_rules=sorted(self.config.disabled_rules),
             inline_suppressions=inline_suppressions,
             downgraded_by_path=dict(sorted(downgraded_by_path.items())),
-            is_complete=not bool(errors),
+            baselined_count=baselined_count,
+            baseline_fixed_count=baseline_fixed_count,
+            baseline_fixed=baseline_fixed,
+            baseline_unverified_count=baseline_unverified_count,
+            baseline_unverified=baseline_unverified,
+            is_complete=is_complete,
         )
 
         return ScanResult(

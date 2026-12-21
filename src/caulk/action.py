@@ -246,6 +246,78 @@ def _resolve_trusted_config_args(
     return [], None
 
 
+def _resolve_trusted_baseline_args(
+    env: Mapping[str, str],
+    target_path: Path,
+    workspace: str | None,
+    runner_temp: str,
+    err_stream: TextIO,
+) -> tuple[list[str], Path | None]:
+    """Resolve trusted baseline arguments for Action scans.
+
+    On pull requests, never auto-load .caulk-baseline.json from the untrusted PR head:
+    prefer explicit INPUT_BASELINE (outside the scanned checkout), then the base
+    branch's .caulk-baseline.json, else --no-baseline.
+    """
+    event_name = (env.get("GITHUB_EVENT_NAME") or "").strip().lower()
+    base_ref = (env.get("GITHUB_BASE_REF") or "").strip()
+    is_pr_context = event_name in ("pull_request", "pull_request_target") or bool(base_ref)
+
+    raw_baseline = (env.get("INPUT_BASELINE") or "").strip()
+    if raw_baseline:
+        bl_path = resolve_target_path(raw_baseline, workspace)
+        if is_pr_context:
+            bl_resolved = bl_path.resolve()
+            checkout_root = _get_checkout_root(target_path)
+            if bl_resolved == checkout_root or bl_resolved.is_relative_to(checkout_root):
+                raise ValueError(
+                    "Trusted baseline path cannot reside inside the scanned PR checkout "
+                    f"(resolved to '{bl_resolved}'). Provide an external baseline path or rely on base-branch baseline."
+                )
+        if not bl_path.is_file():
+            raise FileNotFoundError(f"Trusted baseline file not found: {bl_path}")
+        return ["--baseline", str(bl_path)], None
+
+    if is_pr_context:
+        if base_ref:
+            candidates = (
+                [base_ref] if base_ref.startswith("origin/") else [f"origin/{base_ref}", base_ref]
+            )
+            ref_resolved = False
+            for ref in candidates:
+                try:
+                    rev = run_git(target_path, ["rev-parse", "--verify", ref], timeout=5)
+                except OSError:
+                    continue
+                if rev.returncode != 0:
+                    continue
+                ref_resolved = True
+                try:
+                    res = run_git(target_path, ["show", f"{ref}:.caulk-baseline.json"], timeout=5)
+                except OSError:
+                    ref_resolved = False
+                    break
+                if res.returncode == 0:
+                    temp_bl = Path(runner_temp) / f"caulk-base-baseline-{uuid.uuid4().hex[:8]}.json"
+                    temp_bl.write_text(res.stdout, encoding="utf-8")
+                    return ["--baseline", str(temp_bl)], temp_bl
+                break
+            if not ref_resolved:
+                err_stream.write(
+                    f"Warning: Could not read base branch '{base_ref}' baseline "
+                    "(ensure actions/checkout uses fetch-depth: 0 or fetches the base branch); "
+                    "falling back to --no-baseline.\n"
+                )
+        else:
+            err_stream.write(
+                "Warning: Could not determine GITHUB_BASE_REF to read base branch baseline "
+                "(ensure actions/checkout uses fetch-depth: 0); falling back to --no-baseline.\n"
+            )
+        return ["--no-baseline"], None
+
+    return [], None
+
+
 def run_action(
     environ: dict[str, str] | None = None,
     stderr: TextIO | None = None,
@@ -300,14 +372,22 @@ def run_action(
             output_file,
         )
 
-    # 3. Resolve trusted config (block PR head .caulk.toml bypass for both scan and scan-history)
+    # 3. Resolve trusted config and baseline (block PR head bypass)
     runner_temp = env.get("RUNNER_TEMP") or tempfile.gettempdir()
     temp_base_config: Path | None = None
+    temp_base_baseline: Path | None = None
     try:
         config_args, temp_base_config = _resolve_trusted_config_args(
             env, target_path, workspace, runner_temp, err_stream
         )
+        baseline_args: list[str] = []
+        if not scan_history:
+            baseline_args, temp_base_baseline = _resolve_trusted_baseline_args(
+                env, target_path, workspace, runner_temp, err_stream
+            )
     except Exception as err:
+        if temp_base_config is not None:
+            temp_base_config.unlink(missing_ok=True)
         return _fail_action(
             f"Configuration error: {err}",
             EXIT_USAGE_ERROR,
@@ -350,6 +430,7 @@ def run_action(
                 "--output",
                 str(report_file),
                 *config_args,
+                *baseline_args,
             ]
         )
         if is_pr_context:
@@ -377,6 +458,8 @@ def run_action(
     finally:
         if temp_base_config is not None:
             temp_base_config.unlink(missing_ok=True)
+        if temp_base_baseline is not None:
+            temp_base_baseline.unlink(missing_ok=True)
 
     # 6. Process Scan Results
     if report_file.exists():
