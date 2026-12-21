@@ -66,6 +66,19 @@ Runtime dependencies are minimal: `typer` and `rich`.
 
 ## 4. Quick Start
 
+Recommended adoption workflow on an existing repository (the first run on an existing codebase will probably fail the `HIGH` gate):
+
+```bash
+# 1. Scan the repository and review the initial HIGH/CRITICAL findings once
+caulk-security scan .
+
+# 2. Record existing accepted findings in .caulk-baseline.json (commits hashes only, never secret values)
+caulk-security baseline create .
+
+# 3. Gate CI on NEW findings only (automatically uses .caulk-baseline.json)
+caulk-security scan .
+```
+
 All examples below correspond directly to the `caulk-security` CLI:
 
 ```bash
@@ -194,11 +207,16 @@ caulk-security scan . --baseline path/to/baseline.json
 | `0` | Complete scan; no findings meet or exceed `--severity-threshold`. |
 | `1` | Findings meet or exceed `--severity-threshold`. |
 | `2` | Invalid CLI usage, bad URL/target, or invalid `.caulk.toml`. |
-| `3` | Incomplete scan or execution error (e.g., shallow clone, 5xx inconclusive checks, DNS/read failure). Pass `--allow-incomplete` (or `allow_incomplete = true` in a trusted `.caulk.toml`) to exit on findings only (`0` when clean) while still marking `is_complete: false`. Terminal and step-summary outputs collapse multiple AST parse errors to a single summary line with up to 5 example paths (full list in JSON). |
+| `3` | Incomplete scan or execution error (e.g., shallow clone, 5xx inconclusive checks, DNS/read failure). Pass `--allow-incomplete` (or `allow_incomplete = true` in a trusted `.caulk.toml`) to exit on findings only (`0` when clean) while still marking `is_complete: false`. **Risk:** with `--allow-incomplete` enabled, a PR can hide a secret in an unparseable or oversized file without failing CI. Terminal and step-summary outputs collapse multiple AST parse errors to a single summary line with up to 5 example paths (full list in JSON). |
 
 ---
 
 ## 8. GitHub Action
+
+The first run on an existing repository will probably be red. Adopt Caulk in four steps:
+1. Run `caulk-security scan .` locally (or in CI) and review the initial `HIGH`/`CRITICAL` findings once.
+2. Run `caulk-security baseline create .` and commit `.caulk-baseline.json` (stores content hashes only, never secret values).
+3. Gate pull requests on **new** findings only with the Action below (on PRs, Caulk reads `.caulk-baseline.json` and `.caulk.toml` from the base branch, never from the PR head).
 
 Use Caulk in GitHub Actions with minimal `contents: read` permissions (see [examples/workflows/caulk-security.yml](examples/workflows/caulk-security.yml)):
 
@@ -264,7 +282,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/threat-model.md](docs
 
 ## 10. Testing & Verification
 
-The repository test suite currently includes **410 tests** across Ubuntu and Windows on Python `3.11`, `3.12`, `3.13`, and `3.14`:
+The repository test suite currently includes **413 tests** across Ubuntu and Windows on Python `3.11`, `3.12`, `3.13`, and `3.14`:
 
 ```bash
 uv run pytest --cov=caulk --cov-report=term-missing
@@ -302,6 +320,7 @@ uv run mypy src
   - `5/10` scans completed cleanly (`is_complete=True`: `jumpserver`, `flasky`, `docker-flask-example`, `OctoPrint`, `FileCodeBox`; `awx`, `superset`, `mcp-context-forge`, `weblate` had `> 5 MB` files, and `polar` had Jinja2-templated `.py` files and was re-run on Python `3.14` after `3.13` AST errors). Across all 10 repos: `12` `HIGH`+`CRITICAL` findings (`CFG001`×3, `SAST004`×4, `SEC001`×2, `CFG002`×2, `SEC003`×1) and `100` `MEDIUM` findings. Checking all `12` `HIGH`+`CRITICAL` findings yielded `2` true positives (`CFG001` in `awx/settings/defaults.py`, `SAST004` in `awxkit/cli/resource.py`) and `10` false alarms (`SAST004`×3, `SEC001`×2 in `jsencrypt` JS bundles, `CFG001`×2, `CFG002`×2, `SEC003`×1 in `docs/`) — **`83.3%` FA**. A `random.Random(42)` sample of `20` `MEDIUM` findings yielded `3` true positives (`CFG003`×2, `SEC007`×1), `15` false alarms (`83.3%` of decided / `75.0%` overall), and `2` unsure (`SAST001` in Superset engine specs).
   - *Per-repo gate outcome (Round 7, `HIGH` threshold):* **`3/10`** repos had **no `HIGH`/`CRITICAL` findings** (`2` clean exit `0`: `docker-flask-example`, `OctoPrint`; `1` incomplete exit `3`: `superset`), **`6/10`** failed **for false alarms only** (`mcp-context-forge`, `jumpserver`, `flasky`, `polar`, `FileCodeBox`, `weblate`), and **`1/10`** failed **with at least one true finding** (`awx`).
   - *Round 6 context rerun (not independent, for context):* Re-running [eval/holdout_round6.md](eval/holdout_round6.md) on `fix/round6-noise` (with `authentik` on Python `3.14`) reduced `HIGH`+`CRITICAL` findings from `19` to `12` (`SEC009`×6 in test paths capped at `MEDIUM`, `SAST004`×1 local `SafeLoader` subclass resolved), with `86` `MEDIUM` findings (`5/10` clean `is_complete=True`).
+  - *Plain-language gate summary (Rounds 3, 5, 6, 7):* Across independent 10-repo evaluations without per-repo exclusions, `HIGH`+`CRITICAL` false-alarm rates were **`95.3%`** (Round 3), **`85.7%`** (Round 5), **`73.7%`** (Round 6), and **`83.3%`** (Round 7). Combining the latest two rounds (**Rounds 6 & 7, 20 repos**): **`4 of 20`** failed with at least one true finding, **`9 of 20`** failed for false alarms only, and **`7 of 20`** had no `HIGH`/`CRITICAL` findings—which is why the first run on an existing repo will probably be red and teams should baseline existing findings first.
 - **Planted-secret recall benchmarks (runtime-random synthetic secrets across 5-repo copies):**
   - *Round 1 (`25` secrets across `AWS`, `GitHub`, PEM private keys, DB URLs, annotated `settings`, `.github` workflows, `docs/README.md`, and `tests/`):* `24/25` (`96.0%`); the single miss (`DATABASE_URL` in `docs/README.md`) was subsequently fixed to report at `LOW` severity.
   - *Round 2 (`40` secrets via `eval/recall_round2_generator.py --seed 2026` across concatenated secrets, `.md` DB URLs, `Dockerfile` `ENV`, JS/TS, JSON, TOML, YAML, `.properties`, `.ipynb` notebooks, and 6–11 char low-entropy passwords):* `33/40` (`82.5%`) on the independent run prior to fixing the `.ipynb` / `Dockerfile` / short-password misses, and `40/40` (`100.0%`) after fixing what that generator found (with non-production paths calibrated to `LOW` and 6–11 char plausible `SEC007` values reported at `MEDIUM`).
