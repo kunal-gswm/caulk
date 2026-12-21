@@ -60,7 +60,7 @@ _CFG001_DEV_DIRS = frozenset(
 _CFG001_DEV_FILES = frozenset({"development.py", "dev.py", "local.py"})
 _K8S_DIRS = frozenset({"k8s", "kubernetes", "helm", "charts"})
 
-_NON_PROD_SECRET_RULE_IDS = frozenset({"SEC001", "SEC006", "SEC007", "SEC008"})
+_NON_PROD_SECRET_RULE_IDS = frozenset({"SEC001", "SEC006", "SEC007", "SEC008", "SEC010"})
 _NON_PROD_SECRET_DIRS = frozenset(
     {
         "test",

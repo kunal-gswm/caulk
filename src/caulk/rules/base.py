@@ -211,6 +211,7 @@ class Rule(ABC):
         status: FindingStatus = FindingStatus.DETECTED,
         column: int = 0,
         content: str = "",
+        fingerprint: str = "",
     ) -> Finding:
         """Helper to construct a typed Finding using rule defaults."""
         return Finding(
@@ -226,6 +227,7 @@ class Rule(ABC):
             impact=impact or self.impact,
             remediation=remediation or self.remediation,
             references=list(self.references),
+            fingerprint=fingerprint,
             detected_by="caulk-engine",
             status=status,
             column=column,

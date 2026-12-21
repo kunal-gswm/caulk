@@ -13,6 +13,11 @@ from caulk.rules.dependencies import (
     MissingLockfileRule,
     UnpinnedDependencyRule,
 )
+from caulk.rules.npm import (
+    NpmLifecycleScriptRule,
+    NpmLockfileIntegrityRule,
+    NpmNonRegistryDependencyRule,
+)
 from caulk.rules.python_sast import (
     CodeInjectionRule,
     ShellCommandInjectionRule,
@@ -22,6 +27,7 @@ from caulk.rules.python_sast import (
 from caulk.rules.registry import RuleRegistry, registry
 from caulk.rules.secrets import (
     AWSAccessKeyRule,
+    BrowserExposedSecretRule,
     DatabaseConnectionStringRule,
     GitHubTokenRule,
     GoogleAPIKeyRule,
@@ -44,6 +50,7 @@ DEFAULT_RULES: list[Rule] = [
     HardcodedCredentialAssignmentRule(),
     SensitiveEnvFileRule(),
     ProviderTokenRule(),
+    BrowserExposedSecretRule(),
     # Configuration rules
     DebugModeRule(),
     PermissiveCORSRule(),
@@ -52,6 +59,9 @@ DEFAULT_RULES: list[Rule] = [
     # Dependency rules
     UnpinnedDependencyRule(),
     MissingLockfileRule(),
+    NpmLifecycleScriptRule(),
+    NpmNonRegistryDependencyRule(),
+    NpmLockfileIntegrityRule(),
     # SAST rules
     SQLInjectionRule(),
     ShellCommandInjectionRule(),
