@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [0.7.0] - 2026-12-21
+
+New: baseline files (`.caulk-baseline.json`) for adopting Caulk on existing repositories without failing CI on pre-existing findings.
 
 ### Added
 - **Baseline Support (`.caulk-baseline.json`):** Added `caulk-security baseline create` and `caulk-security scan --baseline PATH` / `--no-baseline` (auto-loading `.caulk-baseline.json` when present) using salted `HMAC-SHA256` fingerprints over `[rule_id, posix_path, content_hash, occurrence]` (`docs/baseline.md`).
