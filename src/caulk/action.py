@@ -87,19 +87,19 @@ def validate_action_inputs(
     # 4. Scan history flag
     scan_history = parse_action_boolean(raw_scan_history, "scan-history")
 
-    # 5. Python version input validation (restricted to tested series: 3.11, 3.12, 3.13)
+    # 5. Python version input validation (restricted to tested series: 3.11, 3.12, 3.13, 3.14)
     if raw_python_version:
         v_str = raw_python_version.strip()
         parts = v_str.split(".")
         if not parts or not parts[0].isdigit() or (len(parts) > 1 and not parts[1].isdigit()):
             raise ValueError(
-                f"Invalid python-version '{raw_python_version}'. Supported versions: 3.11, 3.12, 3.13."
+                f"Invalid python-version '{raw_python_version}'. Supported versions: 3.11, 3.12, 3.13, 3.14."
             )
         major = int(parts[0])
         minor = int(parts[1]) if len(parts) > 1 else 0
-        if (major, minor) not in {(3, 11), (3, 12), (3, 13)}:
+        if (major, minor) not in {(3, 11), (3, 12), (3, 13), (3, 14)}:
             raise ValueError(
-                f"Unsupported Python version '{raw_python_version}'. Caulk is tested and supported exclusively on Python 3.11, 3.12, and 3.13."
+                f"Unsupported Python version '{raw_python_version}'. Caulk is tested and supported exclusively on Python 3.11, 3.12, 3.13, and 3.14."
             )
 
     if sys.version_info < (3, 11):  # noqa: UP036
@@ -474,10 +474,12 @@ def run_action(
                 output_file,
             )
 
-        is_complete = bool(report_data.get("summary", {}).get("is_complete", True))
+        summary_obj = report_data.get("summary", {})
+        is_complete = bool(summary_obj.get("is_complete", True))
+        allow_incomplete = bool(summary_obj.get("allow_incomplete", False))
 
         # Enforce execution error if an incomplete scan somehow reported clean exit
-        if not is_complete and scan_code == EXIT_SUCCESS_CLEAN:
+        if not is_complete and not allow_incomplete and scan_code == EXIT_SUCCESS_CLEAN:
             scan_code = EXIT_EXECUTION_ERROR
 
         # Generate and write step summary from report
@@ -485,8 +487,8 @@ def run_action(
         write_step_summary(summary_md, summary_file=summary_file)
 
         # Emit action outputs
-        total_findings = str(report_data.get("summary", {}).get("total_findings", 0))
-        if scan_code == EXIT_SUCCESS_CLEAN and is_complete:
+        total_findings = str(summary_obj.get("total_findings", 0))
+        if scan_code == EXIT_SUCCESS_CLEAN and (is_complete or allow_incomplete):
             action_status = "passed"
         elif scan_code == EXIT_FINDINGS_BREACH_THRESHOLD:
             action_status = "failed"

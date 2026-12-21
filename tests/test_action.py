@@ -842,12 +842,12 @@ def test_error_summary_fence_breakout():
 def test_action_input_validation_python_versions():
     """Verify Python version input validation rejects unsupported or malformed versions."""
     # Supported and tested versions
-    for v in ["3.11", "3.12", "3.13", "3.11.9", "3.12.1", "3.13.0"]:
+    for v in ["3.11", "3.12", "3.13", "3.14", "3.11.9", "3.12.1", "3.13.0", "3.14.0"]:
         _, thresh, _, _ = validate_action_inputs(".", "HIGH", "false", raw_python_version=v)
         assert thresh == Severity.HIGH
 
-    # Unsupported Python versions (outside explicitly tested 3.11, 3.12, 3.13)
-    for v in ["3.14", "3.15", "3.10", "3.9", "3.8", "2.7"]:
+    # Unsupported Python versions (outside explicitly tested 3.11, 3.12, 3.13, 3.14)
+    for v in ["3.15", "3.10", "3.9", "3.8", "2.7"]:
         with pytest.raises(ValueError, match="Unsupported Python version"):
             validate_action_inputs(".", "HIGH", "false", raw_python_version=v)
 

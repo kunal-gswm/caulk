@@ -205,7 +205,10 @@ def adjust_finding_severity_and_confidence(finding: Finding) -> tuple[Severity, 
             and adj_severity > Severity.LOW
         ):
             adj_severity = Severity.LOW
-        if finding.rule_id == "SEC003" and adj_severity > Severity.MEDIUM:
+        if (
+            finding.rule_id in {"SEC002", "SEC003", "SEC005", "SEC009"}
+            and adj_severity > Severity.MEDIUM
+        ):
             adj_severity = Severity.MEDIUM
 
     is_migration_path = any(d in _MIGRATION_DIRS for d in dirs) or any(
@@ -654,6 +657,7 @@ class CaulkScanner:
             baseline_unverified_count=baseline_unverified_count,
             baseline_unverified=baseline_unverified,
             is_complete=is_complete,
+            allow_incomplete=self.config.allow_incomplete,
         )
 
         return ScanResult(

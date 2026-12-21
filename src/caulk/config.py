@@ -91,6 +91,7 @@ class CaulkConfig:
     max_directory_depth: int = 30
     exclude_patterns: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDED_PATTERNS))
     skip_oversized_patterns: list[str] = field(default_factory=list)
+    allow_incomplete: bool = False
     enable_advisories: bool = False
     disabled_rules: set[str] = field(default_factory=set)
     config_file_path: Path | None = None
@@ -163,6 +164,9 @@ class CaulkConfig:
             if isinstance(pattern, str) and pattern.strip()
         ]
 
+        # Parse allow_incomplete
+        allow_incomplete = bool(scanner_data.get("allow_incomplete", False))
+
         # Parse network setting
         enable_advisories = bool(network_data.get("enable_advisories", False))
 
@@ -178,6 +182,7 @@ class CaulkConfig:
             max_directory_depth=max_depth,
             exclude_patterns=combined_excludes,
             skip_oversized_patterns=skip_oversized_patterns,
+            allow_incomplete=allow_incomplete,
             enable_advisories=enable_advisories,
             disabled_rules=disabled_set,
             config_file_path=config_file_path,

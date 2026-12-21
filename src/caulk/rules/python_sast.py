@@ -770,6 +770,7 @@ class PythonASTSecurityAnalyzer:
         self._current_class_name: str | None = None
         self._current_func_qual_name: str | None = None
         self._class_names: set[str] = set()
+        self._local_class_bases: dict[str, list[ast.expr]] = {}
         self._var_class_types: dict[str, str] = {}
         self._func_defs: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         self._callee_tainted_params: dict[str, set[str]] = {}
@@ -795,6 +796,7 @@ class PythonASTSecurityAnalyzer:
                 self._func_defs[qual_name] = stmt
             elif isinstance(stmt, ast.ClassDef):
                 self._class_names.add(stmt.name)
+                self._local_class_bases[stmt.name] = list(stmt.bases)
                 self._collect_func_defs(stmt.body, class_name=stmt.name)
 
     def _analyze_function(
@@ -1893,6 +1895,38 @@ class PythonASTSecurityAnalyzer:
             )
         )
 
+    def _is_local_safe_yaml_loader(
+        self,
+        class_name: str,
+        module_aliases: dict[str, str],
+        function_aliases: dict[str, tuple[str, str]],
+        _visited: set[str] | None = None,
+    ) -> bool:
+        """Return True if class_name is a local class transitively inheriting a safe YAML loader."""
+        safe_loaders = {"SafeLoader", "CSafeLoader", "BaseLoader"}
+        visited = _visited if _visited is not None else set()
+        if class_name in visited or class_name not in self._local_class_bases:
+            return False
+        visited.add(class_name)
+        for base in self._local_class_bases[class_name]:
+            if isinstance(base, ast.Name):
+                if base.id in function_aliases:
+                    mod, sym = function_aliases[base.id]
+                    if mod == "yaml" and sym in safe_loaders:
+                        return True
+                elif base.id in safe_loaders or (
+                    base.id in self._local_class_bases
+                    and self._is_local_safe_yaml_loader(
+                        base.id, module_aliases, function_aliases, visited
+                    )
+                ):
+                    return True
+            elif isinstance(base, ast.Attribute) and isinstance(base.value, ast.Name):
+                target_mod = module_aliases.get(base.value.id, base.value.id)
+                if target_mod == "yaml" and base.attr in safe_loaders:
+                    return True
+        return False
+
     def _evaluate_deser_sink(
         self,
         call: ast.Call,
@@ -1939,7 +1973,12 @@ class PythonASTSecurityAnalyzer:
                         loader_name = loader_node.id
                 elif isinstance(loader_node, ast.Attribute):
                     loader_name = loader_node.attr
-                if loader_name in safe_loaders:
+                if loader_name in safe_loaders or (
+                    isinstance(loader_node, ast.Name)
+                    and self._is_local_safe_yaml_loader(
+                        loader_node.id, module_aliases, function_aliases
+                    )
+                ):
                     has_safe_loader = True
             if not has_safe_loader:
                 is_unsafe_yaml = True

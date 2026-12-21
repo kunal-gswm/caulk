@@ -16,7 +16,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from caulk.models import Finding, ScanResult, Severity
+from caulk.models import Finding, ScanResult, Severity, summarize_scan_errors
 
 SEVERITY_STYLES = {
     Severity.CRITICAL: "bold white on red",
@@ -327,7 +327,7 @@ def render_terminal_report(
     if result.errors:
         con.print()
         con.print("[bold red]Scan Warnings / Non-fatal Errors:[/bold red]")
-        for err in result.errors:
+        for err in summarize_scan_errors(result.errors):
             con.print(f"  [red]! {err}[/red]")
 
     con.print()

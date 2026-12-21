@@ -613,6 +613,8 @@ class HardcodedCredentialAssignmentRule(Rule):
     _OS_ENVIRON_REF_RE = re.compile(r"^os\.environ/[A-Z][A-Z0-9_]*$")
     _UPPER_CONST_RE = re.compile(r"^[A-Z][A-Z0-9_]+$")
     _LOWER_CONST_RE = re.compile(r"^[a-z][a-z0-9_]+$")
+    _HUMANIZED_VALUE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+    _LOCALE_DIR_PARTS = {"locales", "locale", "i18n", "translations", "lang"}
     _PASSWORD_HASH_PREFIXES = (
         "pbkdf2_",
         "argon2$",
@@ -629,6 +631,8 @@ class HardcodedCredentialAssignmentRule(Rule):
     @classmethod
     def _is_plausible_secret(cls, value: str, var_name: str = "") -> bool:
         """Evaluate whether a credential literal has sufficient complexity and is not a placeholder."""
+        if not value or value in ('""', "''"):
+            return False
         if is_placeholder_string(value):
             return False
 
@@ -641,8 +645,8 @@ class HardcodedCredentialAssignmentRule(Rule):
             return False
         if cls._OS_ENVIRON_REF_RE.match(value):
             return False
-        if var_name and (cls._UPPER_CONST_RE.match(value) or cls._LOWER_CONST_RE.match(value)):
-            norm_val = normalize_credential_tokens(value)
+        if var_name and cls._HUMANIZED_VALUE_RE.match(value):
+            norm_val = normalize_credential_tokens(value.replace("-", "_"))
             effective_var = var_name[4:] if var_name.upper().startswith("ENV_") else var_name
             if norm_val == normalize_credential_tokens(var_name) or (
                 effective_var != var_name and norm_val == normalize_credential_tokens(effective_var)
@@ -758,11 +762,30 @@ class HardcodedCredentialAssignmentRule(Rule):
         return extracted
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
-        # Do not flag inside documentation or lock files
-        fname = Path(file.rel_path).name.lower()
-        ext = Path(file.rel_path).suffix.lower()
-        if ext in (".md", ".txt", ".rst", ".lock"):
+        # Do not flag inside documentation, lock, or locale/translation files
+        rel_path_obj = Path(file.rel_path)
+        fname = rel_path_obj.name.lower()
+        ext = rel_path_obj.suffix.lower()
+        if ext in (".md", ".txt", ".rst", ".lock", ".po"):
             return []
+        if any(part.lower() in self._LOCALE_DIR_PARTS for part in rel_path_obj.parts[:-1]):
+            return []
+
+        is_helm_values = fname in ("values.yaml", "values.yml") or (
+            fname.startswith(("values.", "values-", "values_")) and ext in (".yaml", ".yml")
+        )
+
+        def _is_helm_secret_reference(var: str) -> bool:
+            if not is_helm_values:
+                return False
+            tokens = normalize_credential_tokens(var)
+            if not tokens:
+                return False
+            if tokens[0] == "existing":
+                return True
+            if len(tokens) >= 2 and tokens[-2:] in (("secret", "name"), ("secret", "ref")):
+                return True
+            return len(tokens) >= 3 and tokens[-2:] == ("secret", "key")
 
         allow_unquoted = (
             ext in self._CONFIG_UNQUOTED_EXTS
@@ -880,6 +903,8 @@ class HardcodedCredentialAssignmentRule(Rule):
                         continue
                 var_name = match.group(2)
                 value = match.group(4)
+                if _is_helm_secret_reference(var_name):
+                    continue
                 if not is_sensitive_credential_name(var_name):
                     continue
                 if not self._is_plausible_secret(value, var_name):
@@ -902,8 +927,10 @@ class HardcodedCredentialAssignmentRule(Rule):
                 if match_unquoted:
                     var_name = match_unquoted.group(1)
                     value = match_unquoted.group(2)
-                    if is_sensitive_credential_name(var_name) and self._is_plausible_secret(
-                        value, var_name
+                    if (
+                        not _is_helm_secret_reference(var_name)
+                        and is_sensitive_credential_name(var_name)
+                        and self._is_plausible_secret(value, var_name)
                     ):
                         masked_line = redact_line(stripped)
                         findings.append(

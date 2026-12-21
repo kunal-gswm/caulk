@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from caulk.models import Severity
+from caulk.models import Severity, summarize_scan_errors
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _NEWLINE_RE = re.compile(r"\r\n|[\r\n]")
@@ -431,8 +431,8 @@ def generate_step_summary(
     # Scan errors / coverage warnings if any
     if errors:
         lines.append("#### Scan Warnings & Diagnostic Notices")
-        for err in errors:
-            safe_err = escape_markdown_table_cell(str(err))
+        for err in summarize_scan_errors([str(e) for e in errors]):
+            safe_err = escape_markdown_table_cell(err)
             lines.append(f"- ⚠️ {safe_err}")
         lines.append("")
 
