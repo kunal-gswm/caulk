@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "fingerprint_version": 1,
+  "caulk_version": "0.7.0",
+  "salt": "b587d06c6412aa69d4d5b23601834667c520412b51f08405ef7900d7e5e8a981",
+  "entries": [
+    {
+      "fingerprint": "58397217d523302c5b6b36e96326d1d441796f229fa63cd2c81e2b5fcf53b550",
+      "rule_id": "SEC007",
+      "path": "eval/recall_round2_generator.py",
+      "severity": "MEDIUM",
+      "caulk_version": "0.7.0"
+    },
+    {
+      "fingerprint": "73e41c11745fd85dbe82379a4941079ef8a3b0c3ea390ac4fee0ba58f5d258d1",
+      "rule_id": "SEC007",
+      "path": "eval/recall_round2_generator.py",
+      "severity": "MEDIUM",
+      "caulk_version": "0.7.0"
+    },
+    {
+      "fingerprint": "aa23ccea3e2a9cdff0fdf57bcec4b04aeb9fed1da755f559f24e9d938b5695f9",
+      "rule_id": "SEC007",
+      "path": "eval/recall_round2_generator.py",
+      "severity": "MEDIUM",
+      "caulk_version": "0.7.0"
+    },
+    {
+      "fingerprint": "10728a9e2b4499424b423d68714913100a3d6c7b461c3a94fd8362f1d526d0bd",
+      "rule_id": "SEC002",
+      "path": "examples/demo/README.md",
+      "severity": "CRITICAL",
+      "caulk_version": "0.7.0"
+    },
+    {
+      "fingerprint": "269f5506bbd3c01d01c33ddc114568e10370ed9aa43c1799094b1f5a02e733cd",
+      "rule_id": "CFG001",
+      "path": "examples/demo/vulnerable/app.py",
+      "severity": "LOW",
+      "caulk_version": "0.7.0"
+    },
+    {
+      "fingerprint": "8db5d461d6270b2eb854c98d33b8ad8c245623b8d5f51537a56ac89d378b626b",
+      "rule_id": "SAST001",
+      "path": "examples/demo/vulnerable/app.py",
+      "severity": "HIGH",
+      "caulk_version": "0.7.0"
+    },
+    {
+      "fingerprint": "b85bfa81ba0acb38a59586dcbb94154b0dbd5f03119ed3186ebbe29abee840c5",
+      "rule_id": "SAST002",
+      "path": "examples/demo/vulnerable/app.py",
+      "severity": "HIGH",
+      "caulk_version": "0.7.0"
+    },
+    {
+      "fingerprint": "01be90a0bd0134055eb2af58c90e9556be986b9e7f21facad60e0b7f6cc463cf",
+      "rule_id": "SEC002",
+      "path": "examples/demo/vulnerable/app.py",
+      "severity": "CRITICAL",
+      "caulk_version": "0.7.0"
+    }
+  ]
+}
