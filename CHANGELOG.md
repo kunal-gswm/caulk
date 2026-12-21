@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Baseline Support (`.caulk-baseline.json`):** Added `caulk-security baseline create` and `caulk-security scan --baseline PATH` / `--no-baseline` (auto-loading `.caulk-baseline.json` when present) using salted `HMAC-SHA256` fingerprints over `[rule_id, posix_path, content_hash, occurrence]` (`docs/baseline.md`).
+- **PR Trust Enforcement for Baselines:** In GitHub Actions pull-request mode (`action.py` / `action.yml`), `.caulk-baseline.json` is read from the base branch (or an external `baseline` input), never from the PR head.
+- **Severity Escalation & Unverified Tracking:** Matched findings whose severity increases above the recorded baseline severity are reported as `NEW` (`escalated since baseline`); unmatched entries are reported as `fixed`, or `not verified (scan incomplete)` when their target file was skipped or unscanned.
+
+---
+
 ## [0.6.2] - 2026-12-19
 
 Behavior change: database URLs, generic API keys, passwords and tracked .env files are now MEDIUM and no longer fail the default HIGH gate.

@@ -30,6 +30,10 @@ inputs:
     description: 'Path to trusted .caulk.toml configuration file outside the PR checkout (on PRs, requires fetch-depth: 0 to read base-branch .caulk.toml when omitted)'
     required: false
     default: ''
+  baseline:
+    description: 'Path to trusted .caulk-baseline.json file outside the PR checkout (on PRs, requires fetch-depth: 0 to read base-branch .caulk-baseline.json when omitted)'
+    required: false
+    default: ''
 
 outputs:
   scan-result:
@@ -108,6 +112,7 @@ runs:
         INPUT_SCAN_HISTORY: ${{ inputs.scan-history }}
         INPUT_PYTHON_VERSION: ${{ inputs.python-version }}
         INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
         ACTION_PATH: ${{ github.action_path }}
         GITHUB_WORKSPACE: ${{ github.workspace }}
         GITHUB_EVENT_NAME: ${{ github.event_name }}

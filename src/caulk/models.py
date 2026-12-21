@@ -282,6 +282,8 @@ class ScanSummary:
     baselined_count: int = 0
     baseline_fixed_count: int = 0
     baseline_fixed: list[dict[str, str]] = field(default_factory=list)
+    baseline_unverified_count: int = 0
+    baseline_unverified: list[dict[str, str]] = field(default_factory=list)
     is_complete: bool = True
 
     def to_dict(self) -> dict[str, Any]:

@@ -52,7 +52,7 @@ The per-repo `salt` prevents trivial cross-repository hash lookups, but **the sa
 - Severity is excluded from the fingerprint.
 - If a matched finding's current severity is `<=` the recorded severity, it is **suppressed by baseline** and does not fail the gate.
 - If a matched finding's current severity is `>` the recorded severity, it is reported as **NEW** with the note `escalated since baseline` and evaluated against the failure threshold as usual.
-- Baseline entries with no matching finding in the current scan are reported as **fixed** (never an error).
+- Baseline entries with no matching finding in the current scan are reported as **fixed** (never an error), unless the scan was incomplete and the entry's file was skipped or unscanned—in which case it is reported as **not verified (scan incomplete)**.
 
 ## 4. CLI & Incomplete Scan Precedence
 

@@ -372,7 +372,96 @@ def test_incomplete_scan_refuses_baseline_create_and_keeps_scan_precedence(tmp_p
     assert res_new_incomplete.exit_code == 1
 
 
-def test_action_pr_mode_trusts_only_base_baseline(tmp_path: Path) -> None:
+def test_baseline_incomplete_scan_marks_skipped_file_not_verified(tmp_path: Path) -> None:
+    secret_a = _fake_aws_key("S1K2I3P4P5E6D7A8")
+    secret_b = _fake_aws_key("F1I2X3E4D5F6I7L8")
+    (tmp_path / "skipped.py").write_text(f'SKIP_KEY = "{secret_a}"\n', encoding="utf-8")
+    (tmp_path / "fixed.py").write_text(f'FIX_KEY = "{secret_b}"\n', encoding="utf-8")
+
+    assert runner.invoke(app, ["baseline", "create", str(tmp_path)]).exit_code == 0
+
+    # Fix fixed.py, and make skipped.py oversized so it is skipped (is_complete=False)
+    (tmp_path / "fixed.py").write_text("FIX_KEY = os.environ['FIX_KEY']\n", encoding="utf-8")
+    (tmp_path / "skipped.py").write_bytes(b"A" * (6 * 1024 * 1024))
+
+    res = runner.invoke(app, ["scan", str(tmp_path), "--format", "json", "--no-config"])
+    assert res.exit_code == 3
+    report = json.loads(res.stdout)
+    assert report["summary"]["is_complete"] is False
+    assert report["summary"]["baseline_fixed_count"] == 1
+    assert report["summary"]["baseline_fixed"][0]["path"] == "fixed.py"
+    assert report["summary"]["baseline_unverified_count"] == 1
+    unv = report["summary"]["baseline_unverified"][0]
+    assert unv["path"] == "skipped.py"
+    assert unv["status"] == "not verified (scan incomplete)"
+
+    # Terminal and step summary must report "not verified (scan incomplete)"
+    scan_res = CaulkScanner(baseline=load_baseline(tmp_path / ".caulk-baseline.json")).scan(
+        tmp_path
+    )
+    term_console = Console(record=True, width=120)
+    render_terminal_report(scan_res, console=term_console)
+    assert "not verified (scan incomplete)" in term_console.export_text()
+    step_md = generate_step_summary(report)
+    assert "not verified (scan incomplete)" in step_md
+
+
+def test_all_shipped_rules_populate_content_field(tmp_path: Path) -> None:
+    vuln_fixtures = Path(__file__).parent / "fixtures" / "vulnerable"
+    result = CaulkScanner().scan(vuln_fixtures)
+    assert result.findings
+    for finding in result.findings:
+        assert finding.content, f"Rule {finding.rule_id} did not populate Finding.content"
+
+
+def test_action_input_baseline_external_accepted_and_inside_checkout_rejected(
+    tmp_path: Path,
+) -> None:
+    action_yml = (Path(__file__).resolve().parent.parent / "action.yml").read_text(encoding="utf-8")
+    assert "INPUT_BASELINE:" in action_yml
+    assert "baseline:" in action_yml
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+    secret_val = _fake_aws_key("E1X2T3E4R5N6A7L8")
+    (repo / "app.py").write_text(f'APP_KEY = "{secret_val}"\n', encoding="utf-8")
+    _git(repo, "add", "app.py")
+    _git(repo, "commit", "-m", "initial")
+
+    # External baseline outside the PR checkout is accepted
+    ext_baseline = tmp_path / "external-baseline.json"
+    assert (
+        runner.invoke(
+            app, ["baseline", "create", str(repo), "--output", str(ext_baseline)]
+        ).exit_code
+        == 0
+    )
+
+    temp_dir = tmp_path / "runner_temp"
+    temp_dir.mkdir()
+    base_env = {
+        "INPUT_PATH": ".",
+        "INPUT_SEVERITY_THRESHOLD": "HIGH",
+        "INPUT_CHECK_VULNS": "false",
+        "INPUT_SCAN_HISTORY": "false",
+        "INPUT_PYTHON_VERSION": "3.12",
+        "GITHUB_WORKSPACE": str(repo),
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_BASE_REF": "main",
+        "RUNNER_TEMP": str(temp_dir),
+    }
+    assert run_action(environ={**base_env, "INPUT_BASELINE": str(ext_baseline)}) == 0
+
+    # Baseline inside PR checkout is rejected with exit code 2
+    inside_baseline = repo / "inside-baseline.json"
+    inside_baseline.write_text(ext_baseline.read_text(encoding="utf-8"), encoding="utf-8")
+    assert run_action(environ={**base_env, "INPUT_BASELINE": "inside-baseline.json"}) == 2
+
+
+def test_action_pr_mode_base_has_no_baseline_pr_adds_baseline_still_fails(
+    tmp_path: Path,
+) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     _init_git_repo(repo)
@@ -382,7 +471,6 @@ def test_action_pr_mode_trusts_only_base_baseline(tmp_path: Path) -> None:
     _git(repo, "add", "base.py")
     _git(repo, "commit", "-m", "base without baseline")
 
-    # Case 1: PR adds a new secret AND adds .caulk-baseline.json suppressing it -> MUST FAIL (exit 1)
     _git(repo, "checkout", "-b", "pr-branch")
     pr_secret = _fake_aws_key("P1R2S3E4C5R6E7T8")
     (repo / "pr_file.py").write_text(f'PR_KEY = "{pr_secret}"\n', encoding="utf-8")
@@ -403,29 +491,49 @@ def test_action_pr_mode_trusts_only_base_baseline(tmp_path: Path) -> None:
         "GITHUB_BASE_REF": "main",
         "RUNNER_TEMP": str(temp_dir),
     }
-    code = run_action(environ=env)
-    assert code == 1
+    assert run_action(environ=env) == 1
 
-    # Case 2: Base branch has a valid .caulk-baseline.json -> suppresses base finding, fails on new PR finding
-    _git(repo, "checkout", "main")
+
+def test_action_pr_mode_base_has_baseline_pr_adds_entry_for_new_secret_still_fails(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(repo)
+
+    base_secret = _fake_aws_key("B1A2S3E4K5E6Y7H8")
+    (repo / "base.py").write_text(f'BASE_KEY = "{base_secret}"\n', encoding="utf-8")
     assert runner.invoke(app, ["baseline", "create", str(repo)]).exit_code == 0
-    _git(repo, "add", ".caulk-baseline.json")
-    _git(repo, "commit", "-m", "add valid base baseline")
+    _git(repo, "add", "base.py", ".caulk-baseline.json")
+    _git(repo, "commit", "-m", "base with baseline")
 
-    _git(repo, "checkout", "-b", "pr-clean-on-base")
-    code_base_clean = run_action(environ=env)
-    assert code_base_clean == 0
+    temp_dir = tmp_path / "runner_temp"
+    temp_dir.mkdir()
+    env = {
+        "INPUT_PATH": ".",
+        "INPUT_SEVERITY_THRESHOLD": "HIGH",
+        "INPUT_CHECK_VULNS": "false",
+        "INPUT_SCAN_HISTORY": "false",
+        "INPUT_PYTHON_VERSION": "3.12",
+        "GITHUB_WORKSPACE": str(repo),
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_BASE_REF": "main",
+        "RUNNER_TEMP": str(temp_dir),
+    }
 
-    # PR branch still fails when it adds a new secret even if it updates .caulk-baseline.json
-    _git(repo, "checkout", "pr-branch")
-    code_pr_new = run_action(environ=env)
-    assert code_pr_new == 1
+    # PR branch adds a new secret AND updates .caulk-baseline.json to suppress it -> MUST FAIL (exit 1)
+    _git(repo, "checkout", "-b", "pr-branch")
+    pr_secret = _fake_aws_key("P1R2S3E4C5R6E7T8")
+    (repo / "pr_file.py").write_text(f'PR_KEY = "{pr_secret}"\n', encoding="utf-8")
+    assert runner.invoke(app, ["baseline", "create", str(repo)]).exit_code == 0
+    _git(repo, "add", "pr_file.py", ".caulk-baseline.json")
+    _git(repo, "commit", "-m", "pr adds secret and updates baseline")
+    assert run_action(environ=env) == 1
 
-    # Case 3: Base branch has a corrupt .caulk-baseline.json -> MUST FAIL with exit 2
+    # Corrupt base baseline -> MUST FAIL with exit 2
     _git(repo, "checkout", "main")
     (repo / ".caulk-baseline.json").write_text("{corrupt", encoding="utf-8")
     _git(repo, "add", ".caulk-baseline.json")
     _git(repo, "commit", "-m", "corrupt base baseline")
     _git(repo, "checkout", "pr-branch")
-    code_corrupt = run_action(environ=env)
-    assert code_corrupt == 2
+    assert run_action(environ=env) == 2

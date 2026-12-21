@@ -85,6 +85,7 @@ def generate_sarif_report(result: ScanResult, indent: int = 2) -> str:
                 "inlineSuppressions": result.summary.inline_suppressions,
                 "baselinedCount": result.summary.baselined_count,
                 "baselineFixedCount": result.summary.baseline_fixed_count,
+                "baselineUnverifiedCount": result.summary.baseline_unverified_count,
                 "downgraded_by_path": dict(result.summary.downgraded_by_path),
             },
         }

@@ -146,6 +146,24 @@ repos:
       - id: caulk-scan
 ```
 
+### Baselines (`.caulk-baseline.json`)
+
+Use baselines to adopt Caulk on an existing repository without failing CI on pre-existing findings, while still failing on new or escalated findings (see [docs/baseline.md](docs/baseline.md)):
+
+```bash
+# 1. Create .caulk-baseline.json from a complete scan
+caulk-security baseline create .
+
+# 2. Scan with the baseline (auto-loaded if .caulk-baseline.json exists)
+caulk-security scan .
+caulk-security scan . --baseline path/to/baseline.json
+```
+
+- **PR trust model:** In GitHub Actions pull requests, Caulk reads `.caulk-baseline.json` **only from the base branch** (or an external `baseline` Action input), never from the PR head. A PR that edits `.caulk-baseline.json` cannot suppress its own new findings.
+- **Salt & brute-force caveat:** Fingerprints use `HMAC-SHA256` with a per-repo 32-byte random salt stored in `.caulk-baseline.json`. The salt is committed and **is not secret**, so short or low-entropy secrets can still be brute-forced offline from the baseline file.
+- **Count-based matching:** Fingerprints exclude line numbers and group identical `(rule_id, path, content_hash)` occurrences by `(line, column)` order. Moving a finding to another line keeps it baselined; renaming a file or changing its content makes it **NEW**; resolved entries are reported as `fixed` (or `not verified (scan incomplete)` if their file was skipped or unscanned).
+- **Severity escalation:** A matched finding stays baselined when `current_severity <= recorded_severity`. If `current_severity > recorded_severity`, it is reported as **NEW** (`escalated since baseline`) and evaluated against `--severity-threshold`.
+
 ---
 
 ## 6. Web Scanning Safety
@@ -227,6 +245,7 @@ When setting `scan-history: true`, configure `actions/checkout` with `fetch-dept
 | `scan-history` | `false` | `true`, `false` | | |
 | `python-version` | `3.12` | `3.11`, `3.12`, `3.13` | | |
 | `config` | `""` | External `.caulk.toml` path | | Trusted config outside PR checkout |
+| `baseline` | `""` | External `.caulk-baseline.json` path | | Trusted baseline outside PR checkout |
 
 ---
 

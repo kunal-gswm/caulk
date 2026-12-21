@@ -170,6 +170,8 @@ def generate_step_summary(
     baselined_count = int(summary.get("baselined_count", 0))
     baseline_fixed_count = int(summary.get("baseline_fixed_count", 0))
     baseline_fixed: list[dict[str, Any]] = summary.get("baseline_fixed", [])
+    baseline_unverified_count = int(summary.get("baseline_unverified_count", 0))
+    baseline_unverified: list[dict[str, Any]] = summary.get("baseline_unverified", [])
     is_complete = bool(summary.get("is_complete", True))
     errors: list[str] = report_data.get("errors", [])
 
@@ -312,6 +314,26 @@ def generate_step_summary(
             lines.append(f"| fixed | {f_rule} | **{fixed_sev}** | {f_path} |")
         if baseline_fixed_count > 20:
             lines.append(f"\n*... and {baseline_fixed_count - 20} more fixed entry/entries.*")
+        lines.append("")
+
+    if baseline_unverified_count > 0:
+        lines.extend(
+            [
+                f"#### Baseline Entries Not Verified (Scan Incomplete) ({baseline_unverified_count})",
+                "",
+                "| Status | Rule ID | Severity | Location |",
+                "| :--- | :--- | :--- | :--- |",
+            ]
+        )
+        for unv_item in baseline_unverified[:20]:
+            u_rule = format_table_code_cell(str(unv_item.get("rule_id", "")))
+            u_sev = escape_markdown_table_cell(str(unv_item.get("severity", "")))
+            u_path = format_table_code_cell(str(unv_item.get("path", "")))
+            lines.append(f"| not verified (scan incomplete) | {u_rule} | **{u_sev}** | {u_path} |")
+        if baseline_unverified_count > 20:
+            lines.append(
+                f"\n*... and {baseline_unverified_count - 20} more unverified entry/entries.*"
+            )
         lines.append("")
 
     # Breached Findings Table (if any)

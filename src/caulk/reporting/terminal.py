@@ -293,6 +293,21 @@ def render_terminal_report(
             )
         con.print()
 
+    if result.summary.baseline_unverified_count > 0:
+        con.print(
+            f"[yellow]Baseline entries not verified (scan incomplete) ({result.summary.baseline_unverified_count}):[/yellow]"
+        )
+        for unv_entry in result.summary.baseline_unverified[:20]:
+            con.print(
+                f"  [yellow]• not verified (scan incomplete)[/yellow] [{unv_entry.get('severity', '')}] "
+                f"{unv_entry.get('rule_id', '')} in {unv_entry.get('path', '')}"
+            )
+        if result.summary.baseline_unverified_count > 20:
+            con.print(
+                f"  [dim]... and {result.summary.baseline_unverified_count - 20} more unverified entry/entries.[/dim]"
+            )
+        con.print()
+
     advisory_count = sum(
         1
         for f in result.findings

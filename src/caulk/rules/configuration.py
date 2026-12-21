@@ -69,6 +69,7 @@ class DebugModeRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=f"Hardcoded Django debug mode: '{line_str}'",
+                        content=line_str,
                     )
                 )
 
@@ -79,6 +80,7 @@ class DebugModeRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=f"Flask server run with debug=True: '{line_str}'",
+                        content=line_str,
                     )
                 )
 
@@ -89,6 +91,7 @@ class DebugModeRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=f"Flask config debug enabled: '{line_str}'",
+                        content=line_str,
                     )
                 )
 
@@ -122,6 +125,8 @@ class DebugModeRule(Rule):
                                 file_path=file.rel_path,
                                 line_number=line_num,
                                 evidence=f"Hardcoded Django debug mode: '{line_str}'",
+                                column=getattr(node, "col_offset", 0),
+                                content=line_str,
                             )
                         )
                         break
@@ -138,6 +143,8 @@ class DebugModeRule(Rule):
                                 file_path=file.rel_path,
                                 line_number=line_num,
                                 evidence=f"Flask config debug enabled: '{line_str}'",
+                                column=getattr(node, "col_offset", 0),
+                                content=line_str,
                             )
                         )
                         break
@@ -164,6 +171,8 @@ class DebugModeRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=f"Flask server run with debug=True: '{line_str}'",
+                        column=getattr(node, "col_offset", 0),
+                        content=line_str,
                     )
                 )
 
@@ -223,11 +232,13 @@ class PermissiveCORSRule(Rule):
                         target_line = idx
                         break
 
+                raw_line = lines[target_line - 1].strip() if 0 < target_line <= len(lines) else ""
                 return [
                     self.create_finding(
                         file_path=file.rel_path,
                         line_number=target_line,
                         evidence="CORS middleware configured with allow_origins=['*'] and allow_credentials=True",
+                        content=raw_line or "cors:*+credentials",
                     )
                 ]
 
@@ -304,11 +315,18 @@ class DockerRootUserRule(Rule):
                 if user_is_root
                 else "No non-root USER instruction specified before container entrypoint"
             )
+            from_line = (
+                lines[last_from_line - 1].strip() if 0 < last_from_line <= len(lines) else ""
+            )
+            raw_content = (
+                f"{from_line}|USER_ROOT" if user_is_root else (from_line or "FROM_NO_USER")
+            )
             return [
                 self.create_finding(
                     file_path=file.rel_path,
                     line_number=last_from_line,
                     evidence=evidence,
+                    content=raw_content,
                 )
             ]
 
@@ -381,6 +399,7 @@ class DockerfileSecretExposureRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence=f"Sensitive file copied into image: '{stripped}'",
+                        content=stripped,
                     )
                 )
 
@@ -390,6 +409,7 @@ class DockerfileSecretExposureRule(Rule):
                         file_path=file.rel_path,
                         line_number=line_num,
                         evidence="Hardcoded secret assigned in ENV instruction: [REDACTED]",
+                        content=stripped,
                     )
                 )
 
