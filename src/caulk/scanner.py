@@ -50,6 +50,15 @@ _TEST_FIXTURE_DIRS = frozenset(
         "specs",
         "fixture",
         "fixtures",
+        "testdata",
+        "test_data",
+        "test_project",
+        "test_projects",
+        "__mocks__",
+        "__fixtures__",
+        "e2e",
+        "loadtests",
+        "visual-tests",
     }
 )
 _TEST_FIXTURE_FILES = frozenset({"tests.py", "test.py", "testing.py", "conftest.py"})
@@ -112,11 +121,14 @@ def _is_test_fixture_path(rel_path: str) -> bool:
     parts = [p.lower() for p in Path(rel_path).parts]
     if not parts:
         return False
-    if parts[-1] in _TEST_FIXTURE_FILES:
+    name = parts[-1]
+    if name in _TEST_FIXTURE_FILES:
+        return True
+    if ".test." in name or ".spec." in name or "_test." in name or "_tests." in name:
         return True
     return any(
         part in _TEST_FIXTURE_DIRS
-        or part.startswith("test_")
+        or part.startswith(("test_", "tests_"))
         or part.endswith(("_test.py", "_tests.py"))
         for part in parts
     )
@@ -211,8 +223,9 @@ def adjust_finding_severity_and_confidence(finding: Finding) -> tuple[Severity, 
         if adj_severity > Severity.LOW:
             adj_severity = Severity.LOW
 
-    if finding.rule_id in _NON_PROD_SECRET_RULE_IDS and is_non_production_secret_path(
-        finding.file_path
+    if finding.rule_id in _NON_PROD_SECRET_RULE_IDS and (
+        is_non_production_secret_path(finding.file_path)
+        or (finding.rule_id == "SEC001" and "local_data" in dirs)
     ):
         adj_confidence = Confidence.LOW
         if adj_severity > Severity.LOW:
@@ -409,16 +422,19 @@ class CaulkScanner:
                 )
             elif skip.reason.startswith(incomplete_prefixes):
                 norm_rel = skip.rel_path.replace("\\", "/")
-                if (
-                    skip.reason.startswith("file_too_large_")
-                    and self.config.skip_oversized_patterns
-                    and any(
-                        fnmatch.fnmatch(norm_rel, pat) or fnmatch.fnmatch(Path(norm_rel).name, pat)
-                        for pat in self.config.skip_oversized_patterns
+                if skip.reason.startswith("file_too_large_") and (
+                    _is_test_fixture_path(norm_rel)
+                    or (
+                        self.config.skip_oversized_patterns
+                        and any(
+                            fnmatch.fnmatch(norm_rel, pat)
+                            or fnmatch.fnmatch(Path(norm_rel).name, pat)
+                            for pat in self.config.skip_oversized_patterns
+                        )
                     )
                 ):
                     checks_not_performed.append(
-                        f"Skipped oversized file matching skip_oversized_patterns ({skip.rel_path}): {skip.reason}"
+                        f"Skipped oversized non-production/excluded file ({skip.rel_path}): {skip.reason}"
                     )
                 else:
                     errors.append(f"Skipped {skip.rel_path}: {skip.reason}")
@@ -481,6 +497,12 @@ class CaulkScanner:
 
         # 6. Aggregate per-file diagnostics recorded by ScanContext
         for diag in context.diagnostics:
+            if diag.startswith("AST parsing failed for "):
+                ast_rel = diag[len("AST parsing failed for ") :].split(": ", 1)[0]
+                if _is_test_fixture_path(ast_rel):
+                    if diag not in checks_not_performed:
+                        checks_not_performed.append(diag)
+                    continue
             if diag not in errors:
                 errors.append(diag)
 

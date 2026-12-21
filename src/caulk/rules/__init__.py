@@ -13,6 +13,11 @@ from caulk.rules.dependencies import (
     MissingLockfileRule,
     UnpinnedDependencyRule,
 )
+from caulk.rules.npm import (
+    NpmLifecycleScriptRule,
+    NpmLockfileIntegrityRule,
+    NpmNonRegistryDependencyRule,
+)
 from caulk.rules.python_sast import (
     CodeInjectionRule,
     ShellCommandInjectionRule,
@@ -52,6 +57,9 @@ DEFAULT_RULES: list[Rule] = [
     # Dependency rules
     UnpinnedDependencyRule(),
     MissingLockfileRule(),
+    NpmLifecycleScriptRule(),
+    NpmNonRegistryDependencyRule(),
+    NpmLockfileIntegrityRule(),
     # SAST rules
     SQLInjectionRule(),
     ShellCommandInjectionRule(),
