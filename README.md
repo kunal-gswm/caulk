@@ -39,7 +39,7 @@ Caulk combines six focused inspection capabilities in a single CLI (`caulk-secur
 
 | Subsystem | Command | Rules / IDs | Key Capabilities |
 | :--- | :--- | :--- | :--- |
-| **Source Scanner** | `caulk-security scan <PATH>` | `SEC001`–`SEC009`, `CFG001`–`CFG004`, `DEP001`–`DEP002`, `DEP003`*, `SAST001`–`SAST004` | Secrets, Django/Flask/CORS/Docker misconfigs, dependency pinning & lockfiles, optional OSV CVEs (`--check-vulns`), Python AST taint analysis |
+| **Source Scanner** | `caulk-security scan <PATH>` | `SEC001`–`SEC010`, `CFG001`–`CFG004`, `DEP001`–`DEP002`, `DEP003`*, `NPM001`–`NPM003`, `SAST001`–`SAST004` | Secrets (including browser-exposed env vars), Django/Flask/CORS/Docker misconfigs, dependency pinning, npm manifest/lockfile hygiene, optional OSV CVEs (`--check-vulns`), Python AST taint analysis |
 | **Git History Scanner** | `caulk-security history scan <PATH>` | `SEC001`–`SEC008` | Commit attribution, deleted/replaced secret recovery, blob caching, shallow-clone fail-closed guard |
 | **Web Security Inspector** | `caulk-security web scan <URL>` | `WEB001`–`WEB022` | HTTPS/TLS cert & protocol checks, redirect chains, 7 security headers, cookies, mixed content, CORS, exposed files, `security.txt`, `robots.txt`, `.js.map` |
 | **Offline Log Analyzer** | `caulk-security logs analyze <FILE>` | `LOG001`–`LOG007` | Nginx & Apache access/error log parsing, traversal/SQLi probe indicators, unusual methods, scanner UAs, 4xx/5xx & auth-failure spikes |
@@ -305,13 +305,34 @@ uv run mypy src
 - **Web crawling:** Unauthenticated, read-only, same-origin, and bounded by `--max-pages` / `--max-depth`.
 - **Log analysis:** Pattern-based suspicious indicators only; log lines alone cannot confirm whether an attack succeeded.
 - **False positives & negatives:** Deterministic rules can still flag test fixtures or miss obfuscated patterns. In `SEC007`, plausible 6–11 character credential assignments are reported at `MEDIUM` severity, while values under 6 characters or matching placeholder/dummy filters are not flagged. See [docs/detection-coverage.md](docs/detection-coverage.md).
-- **Non-production secret path calibration (`SEC001`, `SEC006`, `SEC007`, `SEC008`):** Findings are still reported (never excluded) and downgraded centrally in `src/caulk/scanner.py` (`adjust_finding_severity_and_confidence`) to `LOW` severity and `LOW` confidence when the relative path matches:
+- **Non-production secret path calibration (`SEC001`, `SEC006`, `SEC007`, `SEC008`, `SEC010`):** Findings are still reported (never excluded) and downgraded centrally in `src/caulk/scanner.py` (`adjust_finding_severity_and_confidence`) to `LOW` severity and `LOW` confidence when the relative path matches:
   - **Tests & fixtures:** path segments `test`, `tests`, `testing`, `__tests__`, `spec`, `specs`, `fixture`, `fixtures`, `e2e`, `loadtests`, `visual-tests`, `testdata`, `test_data`, `test_project`, `test_projects`, `tests_*` directories; filenames starting with `test_` / `test-` or ending with `_test.py`, `_tests.py`, `_testing.py`, `_test.go`, `_test.php`, `_tests.php`, `.tavern.yml`, `.tavern.yaml`, `.spec.ts`, `.spec.js`, `.test.ts`, `.test.js`.
   - **Examples & samples:** path segments `example`, `examples`, `sample`, `samples`; filenames containing `.example.` / `.sample.` or ending with `_example.*` / `_sample.*`.
   - **Documentation:** path segments `doc`, `docs`, `documentation`; `.md`, `.rst`, `.mdx` files.
   - **CI & compose:** path segments `.github`, `.gitlab`, `.circleci`, `.ci`, `.devcontainer`, `ci` (directory); `.gitlab-ci.yml`, `*-ci.ini`, `*-ci.yml`, `*-ci.yaml`, `*.ci.yml`, `*.ci.yaml`; `docker-compose*`, `compose.*`, `*.compose.*`.
   - **Non-production `.env` files:** `.env.dev`, `.env.dev.*`, `.env.example`, `.env.example.*`, `.env.sample`, `.env.template`, `.env.test` (`.env` and `.env.production` remain unchanged).
 - **Oversized `%PDF-` / `%!PS-Adobe-` files:** A file larger than the `5 MB` size limit that begins with `%PDF-` or `%!PS-Adobe-` is skipped as binary without marking the scan incomplete, so padding a file past `5 MB` behind those headers could hide content from working-tree scans.
+
+### JS / npm Hygiene (`NPM001`–`NPM003`, `SEC010`)
+
+Caulk inspects npm manifests/lockfiles and browser-exposed frontend secret names using stdlib parsers (`json` + `re`) without executing `npm` or project scripts (see [docs/javascript.md](docs/javascript.md)):
+
+| Rule | Scope & Severity Cap | What It Checks |
+| :--- | :--- | :--- |
+| `NPM003` | `HIGH` (`package-lock.json`, `npm-shrinkwrap.json`) | Cleartext `http://` `resolved` tarball URLs or missing `integrity` hashes (`file:` and `link: true` workspace entries excluded) |
+| `NPM001` | `MEDIUM` (`package.json`) | Lifecycle hooks (`preinstall`, `install`, `postinstall`, `prepare`, `prepublish`, `prepublishOnly`) fetching/executing remote or inline code |
+| `NPM002` | `MEDIUM` / `LOW` for commit-SHA-pinned git specs (`package.json`) | `git+`, `http(s)://`, `github:`, or `.tgz`/`.tar.gz` dependency specs (`file:`, `workspace:`, `npm:`, `link:` excluded) |
+| `SEC010` | `MEDIUM` advisory (`LOW` in non-production paths) | Secret-named `NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`, `PUBLIC_` variables, excluding known public formats (`pk_live_`, `pk_test_`, Firebase `apiKey`, Sentry DSN, PostHog `phc_`, Mapbox `pk.`) |
+
+- **10-repo JS/TS holdout evaluation (`eval/holdout_js.md`, `ubuntu-latest`, frozen code before tuning):** `9/10` scans completed cleanly (`nocodb` was `is_complete=False` due to 6 oversized `> 5 MB` test SQL dump files).
+  - **Planted recall:** `NPM001` `1/1`, `NPM002` `3/3`, `NPM003` `2/2`, `SEC010` `4/4` (100% on synthetic planted issues).
+  - **Holdout findings per rule (`NPM001`–`NPM003`, `SEC010`):**
+    - `NPM003`: `0` findings across all 10 repos (`0` checked; keeps `HIGH` as a structural check with `2/2` planted recall).
+    - `NPM001`: `0` findings across all 10 repos (`0` checked; stays `MEDIUM`).
+    - `NPM002`: `7` total findings (`hoppscotch`: 4 `LOW` SHA-pinned; `nocodb`: 3 `MEDIUM` external `.tgz` URLs). In the `random.Random(42)` sample of `20` `MEDIUM` findings, `2/2` `NPM002` hits were true positives (`0%` FA; stays `MEDIUM` since `< 10` checked holdout findings).
+    - `SEC010`: `29` `MEDIUM` findings (`formbricks`: 6, `hoppscotch`: 1, `nocodb`: 22). In the `random.Random(42)` sample of `20` `MEDIUM` findings, `18/18` `SEC010` hits were false alarms (`100%` FA—caused by case-insensitive `VITE_` matching `invite_token` without a word boundary; remains capped at `MEDIUM`).
+- **Explicit non-goals:** No JS/TS SAST rules (`JS001`–`JS005` cut), no cross-file taint analysis, no framework dataflow, and no `yarn.lock`/`pnpm-lock.yaml` dependency parsing (`NPM004` skipped).
+- **Honest comparison:** `npm audit` and `yarn`/`pnpm audit` remain the primary tools for live npm advisory trees when Node/npm is available in CI; Semgrep and `eslint-plugin-security` are strictly superior for JS/TS AST/taint code rules. Caulk adds zero-execution, offline manifest/lockfile hygiene (`NPM001`–`NPM003`) and unified SARIF/baseline reporting alongside Python.
 
 ---
 

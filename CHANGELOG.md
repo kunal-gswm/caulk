@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+- **npm Manifest & Lockfile Hygiene (`NPM001`–`NPM003`):** Added stdlib-only checks for suspicious npm lifecycle scripts (`NPM001`, `MEDIUM`), non-registry git/HTTP/tarball dependency specs (`NPM002`, `MEDIUM` / `LOW` when commit-SHA-pinned), and cleartext `http://` or integrity-less `package-lock.json` / `npm-shrinkwrap.json` entries (`NPM003`, `HIGH`).
+- **Browser-Exposed Secret Detection (`SEC010`):** Added `MEDIUM` advisory rule for secret-named `NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`, and `PUBLIC_` variables with exclusions for known public client key formats and non-production path calibration (`LOW`).
+
+---
+
 ## [0.7.0] - 2026-12-21
 
 New: baseline files (`.caulk-baseline.json`) for adopting Caulk on existing repositories without failing CI on pre-existing findings.
