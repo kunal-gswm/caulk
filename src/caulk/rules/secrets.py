@@ -1214,7 +1214,7 @@ class BrowserExposedSecretRule(Rule):
     ]
 
     _PREFIX_PATTERN = re.compile(
-        r"""(?:['"])?((?:NEXT_PUBLIC_|VITE_|REACT_APP_|PUBLIC_)[A-Z0-9_]*"""
+        r"""(?:['"])?\b((?:NEXT_PUBLIC_|VITE_|REACT_APP_|PUBLIC_)[A-Z0-9_]*"""
         r"""(?:SECRET|PRIVATE_KEY|PASSWORD|PASSWD|TOKEN|API_KEY|APIKEY|AUTH_KEY|SIGNING_KEY|ACCESS_KEY)"""
         r"""[A-Z0-9_]*)(?:['"])?\s*[:=]\s*(['"`]?)([^\s'"`#,;}{]+)\2""",
         re.IGNORECASE,

@@ -185,14 +185,20 @@ class NpmNonRegistryDependencyRule(Rule):
         return findings
 
 
+_YARN_PNPM_HTTP_RE = re.compile(
+    r"""(?:resolved|tarball)\s*[:=]?\s*['"]?(http://[^\s'"#},]+)""",
+    re.IGNORECASE,
+)
+
+
 class NpmLockfileIntegrityRule(Rule):
     """Detects cleartext HTTP resolved URLs or missing integrity hashes in npm lockfiles."""
 
     rule_id = "NPM003"
     title = "Insecure or Unverified npm Lockfile Entry"
     description = (
-        "An entry in package-lock.json or npm-shrinkwrap.json uses a cleartext http:// resolved "
-        "tarball URL or omits its cryptographic integrity hash."
+        "A lockfile entry (package-lock.json, npm-shrinkwrap.json, yarn.lock, or pnpm-lock.yaml) "
+        "uses a cleartext http:// resolved tarball URL or omits its cryptographic integrity hash."
     )
     severity = Severity.HIGH
     confidence = Confidence.HIGH
@@ -211,7 +217,39 @@ class NpmLockfileIntegrityRule(Rule):
     ]
 
     def applies_to_file(self, file: DiscoveredFile) -> bool:
-        return Path(file.rel_path).name.lower() in ("package-lock.json", "npm-shrinkwrap.json")
+        return Path(file.rel_path).name.lower() in (
+            "package-lock.json",
+            "npm-shrinkwrap.json",
+            "yarn.lock",
+            "pnpm-lock.yaml",
+        )
+
+    def _scan_yarn_or_pnpm(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
+        findings: list[Finding] = []
+        for line_num, line in enumerate(context.get_lines(file), start=1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            match = _YARN_PNPM_HTTP_RE.search(line)
+            if not match:
+                continue
+            url = match.group(1)
+            findings.append(
+                self.create_finding(
+                    file_path=file.rel_path,
+                    line_number=line_num,
+                    severity=Severity.HIGH,
+                    evidence=f"Lockfile uses cleartext http:// tarball URL: {url}",
+                    content=f"npm-lock-http:{url}",
+                    fingerprint=compute_fingerprint(
+                        rule_id=self.rule_id,
+                        file_path=file.rel_path,
+                        line_number=line_num,
+                        identity_hint=f"line:{line_num}:{url}",
+                    ),
+                )
+            )
+        return findings
 
     def _check_entry(
         self,
@@ -223,24 +261,31 @@ class NpmLockfileIntegrityRule(Rule):
         integrity: str,
         findings: list[Finding],
     ) -> None:
-        if not resolved or resolved.lower().startswith("file:"):
+        lower = resolved.lower()
+        if not resolved or lower.startswith("file:"):
             return
-        is_http = resolved.lower().startswith("http://")
-        missing_integrity = not integrity
+        is_http = lower.startswith(("http://", "git+http://"))
+        is_non_registry = (
+            lower.startswith(("git+", "git://", "github:", "gitlab:", "bitbucket:", "ssh://"))
+            or "codeload.github.com/" in lower
+        )
+        missing_integrity = (not is_non_registry) and (not integrity)
         if not is_http and not missing_integrity:
             return
 
-        reasons: list[str] = []
-        if is_http:
-            reasons.append("cleartext http:// resolved URL")
-        if missing_integrity:
-            reasons.append("missing integrity hash")
-        reason_str = " and ".join(reasons)
+        if is_http and missing_integrity:
+            reason_str = "cleartext http:// resolved URL and missing integrity hash"
+        elif is_http:
+            reason_str = "cleartext http:// resolved URL"
+        else:
+            reason_str = "missing integrity hash"
+        sev = Severity.HIGH if is_http else Severity.MEDIUM
         line_num = _find_json_key_line(lines, pkg_key)
         findings.append(
             self.create_finding(
                 file_path=file.rel_path,
                 line_number=line_num,
+                severity=sev,
                 evidence=f"Lockfile entry '{pkg_key}' has {reason_str} ({resolved})",
                 content=f"npm-lock:{pkg_key}:{resolved}:{integrity}",
                 fingerprint=compute_fingerprint(
@@ -280,6 +325,9 @@ class NpmLockfileIntegrityRule(Rule):
                 self._walk_v1_deps(nested, file, lines, findings)
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
+        if Path(file.rel_path).name.lower() in ("yarn.lock", "pnpm-lock.yaml"):
+            return self._scan_yarn_or_pnpm(file, context)
+
         text = context.read_text(file)
         try:
             data = json.loads(text)
