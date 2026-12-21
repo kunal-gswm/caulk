@@ -18,6 +18,10 @@ def test_oversized_data_and_vendored_files_are_notices_while_source_is_incomplet
     # Data extensions -> notice, scan stays complete
     for name in (
         "dump.json",
+        "map.geojson",
+        "regions.topojson",
+        "events.jsonl",
+        "records.ndjson",
         "schema.sql",
         "rows.csv",
         "feed.xml",
@@ -40,6 +44,10 @@ def test_oversized_data_and_vendored_files_are_notices_while_source_is_incomplet
     assert res_ok.summary.is_complete is True
     assert res_ok.errors == []
     assert any("dump.json" in c for c in res_ok.summary.checks_not_performed)
+    assert any("map.geojson" in c for c in res_ok.summary.checks_not_performed)
+    assert any("regions.topojson" in c for c in res_ok.summary.checks_not_performed)
+    assert any("events.jsonl" in c for c in res_ok.summary.checks_not_performed)
+    assert any("records.ndjson" in c for c in res_ok.summary.checks_not_performed)
     assert any("app.min.js" in c for c in res_ok.summary.checks_not_performed)
 
     # Oversized source/config extensions -> still mark scan incomplete

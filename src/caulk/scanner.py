@@ -115,7 +115,20 @@ _NON_PROD_ENV_NAMES = frozenset(
     }
 )
 _OVERSIZED_NOTICE_EXTS = frozenset(
-    {".json", ".sql", ".csv", ".xml", ".po", ".svg", ".lock", ".map"}
+    {
+        ".json",
+        ".geojson",
+        ".topojson",
+        ".jsonl",
+        ".ndjson",
+        ".sql",
+        ".csv",
+        ".xml",
+        ".po",
+        ".svg",
+        ".lock",
+        ".map",
+    }
 )
 _VENDORED_DIRS = frozenset({"vendor", "vendors", "third_party"})
 _MINIFIED_SUFFIXES = (".min.js", ".bundle.js")
