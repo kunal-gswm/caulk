@@ -110,16 +110,17 @@ def test_secret_rules_downgrade_non_production_paths_to_low_and_preserve_product
                 f"{rel_path} {m.rule_id} confidence was {m.confidence}"
             )
 
-    # SEC002 and SEC005 are capped at MEDIUM in tests/, and stay at original severity in docs/ and CI
-    for expected_rule in ("SEC002", "SEC005"):
-        matches = [f for f in by_file.get("tests/test_keys.py", []) if f.rule_id == expected_rule]
-        assert matches, f"Expected {expected_rule} finding in tests/test_keys.py"
-        for m in matches:
-            assert m.severity == Severity.MEDIUM, (
-                f"tests/test_keys.py {m.rule_id} severity was {m.severity}"
-            )
+    # SEC002 and SEC005 are capped at MEDIUM in tests/ and docs/, and stay at original severity in CI
+    for rel_path in ("tests/test_keys.py", "docs/README.md"):
+        for expected_rule in ("SEC002", "SEC005"):
+            matches = [f for f in by_file.get(rel_path, []) if f.rule_id == expected_rule]
+            assert matches, f"Expected {expected_rule} finding in {rel_path}"
+            for m in matches:
+                assert m.severity == Severity.MEDIUM, (
+                    f"{rel_path} {m.rule_id} severity was {m.severity}"
+                )
 
-    for rel_path in ("docs/README.md", ".github/workflows/ci.yml"):
+    for rel_path in (".github/workflows/ci.yml",):
         for expected_rule, expected_sev in (
             ("SEC002", Severity.CRITICAL),
             ("SEC005", Severity.HIGH),

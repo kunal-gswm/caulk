@@ -114,6 +114,34 @@ _NON_PROD_ENV_NAMES = frozenset(
         ".env.test",
     }
 )
+_OVERSIZED_NOTICE_EXTS = frozenset(
+    {".json", ".sql", ".csv", ".xml", ".po", ".svg", ".lock", ".map"}
+)
+_VENDORED_DIRS = frozenset({"vendor", "vendors", "third_party"})
+_MINIFIED_SUFFIXES = (".min.js", ".bundle.js")
+_DOCS_DIRS = frozenset({"doc", "docs"})
+
+
+def _is_vendored_or_minified_path(rel_path: str) -> bool:
+    """Return True if rel_path is inside a vendored directory or is a minified/bundled JS asset."""
+    parts = [p.lower() for p in Path(rel_path).parts]
+    if not parts:
+        return False
+    dirs, name = parts[:-1], parts[-1]
+    return any(d in _VENDORED_DIRS for d in dirs) or name.endswith(_MINIFIED_SUFFIXES)
+
+
+def _is_oversized_notice_path(rel_path: str) -> bool:
+    """Return True if an oversized file should be recorded as a notice instead of incomplete."""
+    if _is_test_fixture_path(rel_path) or _is_vendored_or_minified_path(rel_path):
+        return True
+    parts = [p.lower() for p in Path(rel_path).parts]
+    if "node_modules" in parts[:-1]:
+        return True
+    name = parts[-1] if parts else ""
+    if name.endswith(".min.css"):
+        return True
+    return Path(rel_path).suffix.lower() in _OVERSIZED_NOTICE_EXTS
 
 
 def _is_test_fixture_path(rel_path: str) -> bool:
@@ -210,6 +238,18 @@ def adjust_finding_severity_and_confidence(finding: Finding) -> tuple[Severity, 
             and adj_severity > Severity.MEDIUM
         ):
             adj_severity = Severity.MEDIUM
+
+    if finding.rule_id in {"SEC002", "SEC003", "SEC005", "SEC009"} and any(
+        d in _DOCS_DIRS for d in dirs
+    ):
+        adj_confidence = Confidence.LOW
+        if adj_severity > Severity.MEDIUM:
+            adj_severity = Severity.MEDIUM
+
+    if finding.rule_id == "SEC001" and _is_vendored_or_minified_path(finding.file_path):
+        adj_confidence = Confidence.LOW
+        if adj_severity > Severity.LOW:
+            adj_severity = Severity.LOW
 
     is_migration_path = any(d in _MIGRATION_DIRS for d in dirs) or any(
         dirs[i] in _MIGRATION_DIRS and dirs[i + 1] == "versions" for i in range(len(dirs) - 1)
@@ -426,7 +466,7 @@ class CaulkScanner:
             elif skip.reason.startswith(incomplete_prefixes):
                 norm_rel = skip.rel_path.replace("\\", "/")
                 if skip.reason.startswith("file_too_large_") and (
-                    _is_test_fixture_path(norm_rel)
+                    _is_oversized_notice_path(norm_rel)
                     or (
                         self.config.skip_oversized_patterns
                         and any(
@@ -437,7 +477,7 @@ class CaulkScanner:
                     )
                 ):
                     checks_not_performed.append(
-                        f"Skipped oversized non-production/excluded file ({skip.rel_path}): {skip.reason}"
+                        f"Skipped oversized data/vendored/non-production file ({skip.rel_path}): {skip.reason}"
                     )
                 else:
                     errors.append(f"Skipped {skip.rel_path}: {skip.reason}")
@@ -500,6 +540,10 @@ class CaulkScanner:
 
         # 6. Aggregate per-file diagnostics recorded by ScanContext
         for diag in context.diagnostics:
+            if diag.startswith("Skipped Jinja-templated Python file "):
+                if diag not in checks_not_performed:
+                    checks_not_performed.append(diag)
+                continue
             if diag.startswith("AST parsing failed for "):
                 ast_rel = diag[len("AST parsing failed for ") :].split(": ", 1)[0]
                 if _is_test_fixture_path(ast_rel):
