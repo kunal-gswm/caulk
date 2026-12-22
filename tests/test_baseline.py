@@ -184,7 +184,7 @@ def test_baseline_duplicates_occurrence_index_and_isolation(tmp_path: Path) -> N
     # Same-line column ordering for duplicates
     f_col2 = _make_finding(line_number=5, column=20, content=secret_a)
     f_col1 = _make_finding(line_number=5, column=4, content=secret_a)
-    baseline = BaselineFile.from_findings([f_col1], caulk_version="0.7.0")
+    baseline = BaselineFile.from_findings([f_col1], caulk_version="0.8.0")
     outcome = apply_baseline([f_col2, f_col1], baseline)
     assert outcome.baselined_count == 1
     assert len(outcome.active_findings) == 1
@@ -209,7 +209,7 @@ def test_baseline_stale_entries_reported_as_fixed(tmp_path: Path) -> None:
 
 def test_baseline_severity_escalation_and_downgrade(tmp_path: Path) -> None:
     f_med = _make_finding(severity=Severity.MEDIUM, content="dynamic_query_1")
-    baseline = BaselineFile.from_findings([f_med], caulk_version="0.7.0")
+    baseline = BaselineFile.from_findings([f_med], caulk_version="0.8.0")
 
     # Current severity <= recorded -> baselined
     f_low = _make_finding(severity=Severity.LOW, content="dynamic_query_1")
@@ -267,7 +267,7 @@ def test_baseline_integrity_validation_failures(tmp_path: Path) -> None:
     base_payload = {
         "schema_version": 1,
         "fingerprint_version": 1,
-        "caulk_version": "0.7.0",
+        "caulk_version": "0.8.0",
         "salt": valid_salt,
         "entries": [
             {
@@ -275,7 +275,7 @@ def test_baseline_integrity_validation_failures(tmp_path: Path) -> None:
                 "rule_id": "SEC002",
                 "path": "src/app.py",
                 "severity": "HIGH",
-                "caulk_version": "0.7.0",
+                "caulk_version": "0.8.0",
             }
         ],
     }
@@ -291,7 +291,7 @@ def test_baseline_integrity_validation_failures(tmp_path: Path) -> None:
             {
                 "schema_version": 1,
                 "fingerprint_version": 1,
-                "caulk_version": "0.7.0",
+                "caulk_version": "0.8.0",
                 "salt": valid_salt,
             },
         ),

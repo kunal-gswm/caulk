@@ -2,7 +2,7 @@
 
 **Deterministic, local-first security checker for source code, Git history, web endpoints, and server logs.**
 
-**Current release:** `v0.7.0` · [Repository](https://github.com/kunal-gswm/caulk) · [Releases](https://github.com/kunal-gswm/caulk/releases) · [PyPI](https://pypi.org/project/caulk-security/) · [Changelog](CHANGELOG.md)
+**Current release:** `v0.8.0` · [Repository](https://github.com/kunal-gswm/caulk) · [Releases](https://github.com/kunal-gswm/caulk/releases) · [PyPI](https://pypi.org/project/caulk-security/) · [Changelog](CHANGELOG.md)
 
 [![CI](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml/badge.svg)](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/caulk-security.svg)](https://pypi.org/project/caulk-security/)
@@ -43,7 +43,7 @@ Caulk combines six focused inspection capabilities in a single CLI (`caulk-secur
 | **Git History Scanner** | `caulk-security history scan <PATH>` | `SEC001`–`SEC008` | Commit attribution, deleted/replaced secret recovery, blob caching, shallow-clone fail-closed guard |
 | **Web Security Inspector** | `caulk-security web scan <URL>` | `WEB001`–`WEB022` | HTTPS/TLS cert & protocol checks, redirect chains, 7 security headers, cookies, mixed content, CORS, exposed files, `security.txt`, `robots.txt`, `.js.map` |
 | **Offline Log Analyzer** | `caulk-security logs analyze <FILE>` | `LOG001`–`LOG007` | Nginx & Apache access/error log parsing, traversal/SQLi probe indicators, unusual methods, scanner UAs, 4xx/5xx & auth-failure spikes |
-| **Reporting & CI** | `--format text\|json\|sarif` | — | Rich terminal cards, deterministic JSON, SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.7.0`), pre-commit hook |
+| **Reporting & CI** | `--format text\|json\|sarif` | — | Rich terminal cards, deterministic JSON, SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.8.0`), pre-commit hook |
 
 *\* `DEP003` is emitted only when `--check-vulns` (or `enable_advisories = true`) is explicitly enabled.*
 
@@ -154,7 +154,7 @@ Add Caulk to `.pre-commit-config.yaml` (hook defined in [.pre-commit-hooks.yaml]
 ```yaml
 repos:
   - repo: https://github.com/kunal-gswm/caulk
-    rev: v0.7.0
+    rev: v0.8.0
     hooks:
       - id: caulk-scan
 ```
@@ -242,7 +242,7 @@ jobs:
           fetch-depth: 0
 
       - name: Run Caulk Security Checker
-        uses: kunal-gswm/caulk@v0.7.0
+        uses: kunal-gswm/caulk@v0.8.0
         with:
           path: .
           severity-threshold: HIGH

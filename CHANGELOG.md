@@ -7,15 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [0.8.0] - 2026-12-21
+
+npm manifest and lockfile hygiene checks (NPM001-NPM003), baseline adoption workflow, fewer false incomplete scans, Python 3.14
 
 ### Added
+- **Python 3.14 Support & `--allow-incomplete`:** Added Python `3.14` to the supported/tested interpreter matrix (`3.11`–`3.14`) and added `--allow-incomplete` (or `allow_incomplete = true` in a trusted `.caulk.toml`) so exit code depends on findings only while still marking `is_complete=false`.
 - **npm Manifest & Lockfile Hygiene (`NPM001`–`NPM003`):** Added stdlib-only checks for suspicious npm lifecycle scripts (`NPM001`, `MEDIUM`), non-registry git/HTTP/tarball dependency specs (`NPM002`, `MEDIUM` / `LOW` when commit-SHA-pinned), and cleartext `http://` tarball URLs (`HIGH` across `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, and `pnpm-lock.yaml`) or missing `integrity` on `https://` registry tarballs (`MEDIUM` in `package-lock.json` / `npm-shrinkwrap.json`).
   - *Evaluation summary:* Self-written planted recall passed (`NPM001` `1/1`, `NPM002` `3/3`, `NPM003` `2/2` + `3/3`). On the 10-repo JS/TS holdout (`eval/holdout_js.md`, `10/10` complete), `NPM001` and `NPM003` found `0` real hits and `NPM002` found `7` true non-registry dependencies (`4` `LOW` SHA-pinned, `3` `MEDIUM` external `.tgz` URLs, `0%` FA). Browser-exposed secret candidate `SEC010` was evaluated and removed after producing `0` true positives (`1` FA on `vite-envs.d.ts`).
-- **Non-Production Oversized/Unparseable Notices & Widened Test Paths:** Oversized (`> 5 MB`) or unparseable files under non-production test/fixture paths (`tests/`, `fixtures/`, `__tests__/`, `testdata/`, `e2e/`, `loadtests/`, `visual-tests/`, `__mocks__/`, `.test.`/`.spec.`/`_test.` filenames) are now recorded as notices in `checks_not_performed` rather than marking `is_complete=false`. On Rounds 3 & 5 Python regression (`ubuntu-latest`), `0` findings changed severity from the widened test paths and `DefectDojo` (`r3`) became complete (`is_complete=true`).
-- **Backlog Fixes (*not independently evaluated* on Rounds 3–5):**
-  - Added `local_data/` as a non-production directory for `SEC001` (`LOW` severity).
-  - Recognized `quote_ident()` and `psycopg2.sql.Identifier` (`sql.Identifier`) as SQL identifier sanitizers for `SAST001`.
+- **Fewer False Incomplete Scans & Aggregated AST Warnings:** Oversized (`> 5 MB`) data files (`.json`, `.geojson`, `.topojson`, `.jsonl`, `.ndjson`, `.sql`, `.csv`, `.xml`, `.po`, `.svg`, `.lock`, `.map`), vendored/minified assets (`vendor/`, `vendors/`, `third_party/`, `node_modules/`, `*.min.js`, `*.bundle.js`, `*.min.css`), non-production test/fixture paths, and Jinja-templated `.py` files (`{%`/`{{`) are now recorded as notices in `checks_not_performed` rather than marking `is_complete=false`. Multiple AST parse errors are collapsed to one summary line (with up to 5 example paths) in terminal and step-summary outputs while retaining the full list in JSON.
+- **Path Severity & False-Alarm Reduction:**
+  - Format-based provider tokens (`SEC002`, `SEC003`, `SEC005`, `SEC009`) in test/fixture and `docs/`/`doc/` paths are capped at `MEDIUM` (`LOW` confidence) so they stay visible without failing a `HIGH` gate; `SEC001` in `*.min.js`, `*.bundle.js`, `vendor/`, `vendors/`, `third_party/`, and `local_data/` is calibrated to `LOW`.
+  - `SAST004` resolves local `SafeLoader`/`CSafeLoader`/`BaseLoader` subclasses transitively within a module; `SAST001` recognizes `quote_ident()` and `psycopg2.sql.Identifier`; `SEC007` skips locale/translation files, empty/humanized values, and Helm `values*.yaml` `existingSecret*` references.
 
 ---
 
