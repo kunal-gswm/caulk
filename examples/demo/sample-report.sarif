@@ -6,7 +6,7 @@
       "tool": {
         "driver": {
           "name": "Caulk",
-          "semanticVersion": "0.5.0",
+          "semanticVersion": "0.8.0",
           "informationUri": "https://github.com/kunal-gswm/caulk",
           "rules": [
             {
@@ -90,7 +90,45 @@
                 "text": "External dependency vulnerability advisories were skipped (offline mode). Enable with --check-vulns."
               }
             }
-          ]
+          ],
+          "properties": {
+            "activeExcludes": [
+              ".git",
+              ".svn",
+              ".hg",
+              "__pycache__",
+              "*.pyc",
+              "*.pyo",
+              "*.pyd",
+              ".venv",
+              "venv",
+              "env",
+              ".tox",
+              ".nox",
+              ".pytest_cache",
+              ".mypy_cache",
+              ".ruff_cache",
+              "node_modules",
+              ".next",
+              ".nuxt",
+              ".turbo",
+              ".npm",
+              ".yarn",
+              "dist",
+              "build",
+              "vendor",
+              ".idea",
+              ".vscode",
+              ".DS_Store",
+              "Thumbs.db"
+            ],
+            "disabledRules": [],
+            "inlineSuppressions": 0,
+            "baselinedCount": 0,
+            "baselineFixedCount": 0,
+            "baselineUnverifiedCount": 0,
+            "downgraded_by_path": {}
+          }
         }
       ],
       "results": [
@@ -98,7 +136,7 @@
           "ruleId": "SEC002",
           "level": "error",
           "message": {
-            "text": "A 20-character AWS Access Key ID (AKIA or ASIA prefix) was detected in repository code. Exposing AWS credentials can lead to complete cloud account takeover. Evidence: AWS Key detected: AKIA************MPLE"
+            "text": "A 20-character AWS Access Key ID (AKIA or ASIA prefix) was detected in repository code. Exposing AWS credentials can lead to complete cloud account takeover. Evidence: AWS Key detected: AKIA************4321"
           },
           "locations": [
             {

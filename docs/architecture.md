@@ -159,7 +159,7 @@ flowchart TD
     end
 
     subgraph DeltaEngine ["Parent-Delta Attribution Engine"]
-        BlobCache --> SecretRules[Rules SEC001-SEC008]
+        BlobCache --> SecretRules[Rules SEC001-SEC009]
         SecretRules --> ParentDiff[Compare with Parent src_blob_shas]
         ParentDiff --> AttributedFinding[Attribute to Commit SHA / Author / Timestamp]
     end
