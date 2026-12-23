@@ -46,7 +46,7 @@ jobs:
           PYTHONPATH=. python eval/head_to_head_runner.py recall --output artifacts/recall.json
 
       - name: Upload synthetic recall artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449dd92b8886944747a79 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: h2h-recall
           path: artifacts/recall.json
@@ -180,7 +180,7 @@ jobs:
             --output "artifacts/${{ matrix.slug }}.json"
 
       - name: Upload result artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449dd92b8886944747a79 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: h2h-${{ matrix.slug }}
           path: artifacts/${{ matrix.slug }}.json
