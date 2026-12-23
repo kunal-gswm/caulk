@@ -20,7 +20,7 @@ jobs:
 
       - name: Compare v0.8.0 vs fix/recall-gaps on Round 2 (seed=2026, val-seed=2026) and 10 SAST cases
         run: |
-          python - << 'EOF'
+          PYTHONPATH=src python - << 'EOF'
           import json, pathlib, random, subprocess, tempfile, venv
           from collections import defaultdict
           from eval.recall_round2_generator import REPOS, build_planted_cases
