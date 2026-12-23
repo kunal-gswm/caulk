@@ -51,7 +51,7 @@ def _pick_prod_dirs(
     """Choose existing non-hidden directories in repo_dir using a fixed seed."""
     candidates = [
         p
-        for p in repo_dir.rglob("*")
+        for p in sorted(repo_dir.rglob("*"), key=lambda item: item.relative_to(repo_dir).as_posix())
         if p.is_dir()
         and ".git" not in p.parts
         and not any(part.startswith(".") for part in p.relative_to(repo_dir).parts)
@@ -67,7 +67,10 @@ def _pick_prod_dirs(
 
 
 def build_planted_cases(
-    repo_dir: pathlib.Path, loc_rng: random.Random, val_rng: secrets.SystemRandom, repo_idx: int
+    repo_dir: pathlib.Path,
+    loc_rng: random.Random,
+    val_rng: random.Random | secrets.SystemRandom,
+    repo_idx: int,
 ) -> list[tuple[str, str, str]]:
     """Create 8 planted secret files (covering 10 types across 5 repos = 40 total)."""
     dirs = _pick_prod_dirs(repo_dir, loc_rng, 8)
@@ -147,10 +150,13 @@ def build_planted_cases(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--val-seed", type=int, default=None)
     args = parser.parse_args()
 
     loc_rng = random.Random(args.seed)
-    val_rng = secrets.SystemRandom()
+    val_rng: random.Random | secrets.SystemRandom = (
+        random.Random(args.val_seed) if args.val_seed is not None else secrets.SystemRandom()
+    )
     tmp_root = pathlib.Path(tempfile.mkdtemp(prefix="caulk-recall-r2-"))
 
     try:

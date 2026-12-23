@@ -401,6 +401,7 @@ class SlackWebhookRule(Rule):
     _PATTERN = re.compile(
         r"https://hooks\.slack\.com/services/(T[A-Za-z0-9_]+)/(B[A-Za-z0-9_]+)/([A-Za-z0-9_]+)"
     )
+    _TOKEN_PATTERN = re.compile(r"\b((?:xox[bpar]|xapp)-[0-9A-Za-z-]{10,})\b")
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         findings: list[Finding] = []
@@ -423,6 +424,36 @@ class SlackWebhookRule(Rule):
                         evidence=f"https://hooks.slack.com/services/{match.group(1)}/{match.group(2)}/[REDACTED_WEBHOOK]",
                         column=match.start(0),
                         content=match.group(0),
+                    )
+                )
+
+            for match in self._TOKEN_PATTERN.finditer(line):
+                full_token = match.group(1)
+                prefix, _, body = full_token.partition("-")
+                if len(full_token) < 20 or is_placeholder_string(full_token):
+                    continue
+                body_lower = body.lower()
+                if any(
+                    marker in body_lower
+                    for marker in (
+                        "000000",
+                        "123456",
+                        "xxxxxx",
+                        "abcdef",
+                        "placeholder",
+                        "example",
+                        "sample",
+                    )
+                ):
+                    continue
+
+                findings.append(
+                    self.create_finding(
+                        file_path=file.rel_path,
+                        line_number=line_num,
+                        evidence=f"{prefix}-[REDACTED_SLACK_TOKEN]",
+                        column=match.start(1),
+                        content=full_token,
                     )
                 )
 
@@ -766,10 +797,14 @@ class HardcodedCredentialAssignmentRule(Rule):
         rel_path_obj = Path(file.rel_path)
         fname = rel_path_obj.name.lower()
         ext = rel_path_obj.suffix.lower()
-        if ext in (".md", ".txt", ".rst", ".lock", ".po"):
+        if ext in (".md", ".txt", ".rst", ".lock", ".po", ".pot", ".xlf", ".xliff"):
             return []
-        if any(part.lower() in self._LOCALE_DIR_PARTS for part in rel_path_obj.parts[:-1]):
+        in_locale_dir = any(
+            part.lower() in self._LOCALE_DIR_PARTS for part in rel_path_obj.parts[:-1]
+        )
+        if in_locale_dir and ext == ".json":
             return []
+        in_locale_yaml = in_locale_dir and ext in (".yaml", ".yml")
 
         is_helm_values = fname in ("values.yaml", "values.yml") or (
             fname.startswith(("values.", "values-", "values_")) and ext in (".yaml", ".yml")
@@ -786,6 +821,14 @@ class HardcodedCredentialAssignmentRule(Rule):
             if len(tokens) >= 2 and tokens[-2:] in (("secret", "name"), ("secret", "ref")):
                 return True
             return len(tokens) >= 3 and tokens[-2:] == ("secret", "key")
+
+        def _is_locale_ui_phrase(var: str, val: str) -> bool:
+            if not in_locale_yaml:
+                return False
+            s = val.strip()
+            if " " in s:
+                return True
+            return normalize_credential_tokens(s) == normalize_credential_tokens(var)
 
         allow_unquoted = (
             ext in self._CONFIG_UNQUOTED_EXTS
@@ -903,7 +946,7 @@ class HardcodedCredentialAssignmentRule(Rule):
                         continue
                 var_name = match.group(2)
                 value = match.group(4)
-                if _is_helm_secret_reference(var_name):
+                if _is_helm_secret_reference(var_name) or _is_locale_ui_phrase(var_name, value):
                     continue
                 if not is_sensitive_credential_name(var_name):
                     continue
@@ -929,6 +972,7 @@ class HardcodedCredentialAssignmentRule(Rule):
                     value = match_unquoted.group(2)
                     if (
                         not _is_helm_secret_reference(var_name)
+                        and not _is_locale_ui_phrase(var_name, value)
                         and is_sensitive_credential_name(var_name)
                         and self._is_plausible_secret(value, var_name)
                     ):
