@@ -7,6 +7,7 @@ on:
 
 jobs:
   untuned-sast:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -98,7 +99,7 @@ jobs:
           python-version: "3.12"
       - name: Run multi-seed Round 2 recall (${{ matrix.target }})
         run: |
-          python - << 'EOF'
+          PYTHONPATH=src python - << 'EOF'
           import json, math, os, pathlib, random, subprocess, tempfile, venv
           from collections import Counter, defaultdict
           from eval.recall_round2_generator import REPOS, build_planted_cases
@@ -204,6 +205,7 @@ jobs:
           path: multiseed_${{ matrix.target }}.json
 
   noise-delta:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
