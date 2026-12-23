@@ -21,12 +21,21 @@ jobs:
 
       - name: Install pinned Python security tools
         run: |
-          python -m pip install --no-cache-dir \
-            caulk-security==0.8.0 \
-            detect-secrets==1.5.0 \
-            bandit==1.8.3 \
-            semgrep==1.102.0 \
-            pip-audit==2.7.3
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" /tmp/tool-venvs
+          python -m pip install --no-cache-dir caulk-security==0.8.0
+          for spec in \
+            "detect-secrets==1.5.0:detect-secrets" \
+            "bandit==1.8.3:bandit" \
+            "semgrep==1.102.0:semgrep" \
+            "pip-audit==2.7.3:pip-audit"; do
+            pkg="${spec%%:*}"
+            bin="${spec##*:}"
+            python -m venv "/tmp/tool-venvs/$bin"
+            "/tmp/tool-venvs/$bin/bin/pip" install --no-cache-dir -q "$pkg"
+            ln -sf "/tmp/tool-venvs/$bin/bin/$bin" "$HOME/.local/bin/$bin"
+          done
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install pinned binary scanners
         run: |
@@ -151,12 +160,21 @@ jobs:
 
       - name: Install pinned Python security tools
         run: |
-          python -m pip install --no-cache-dir \
-            caulk-security==0.8.0 \
-            detect-secrets==1.5.0 \
-            bandit==1.8.3 \
-            semgrep==1.102.0 \
-            pip-audit==2.7.3
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" /tmp/tool-venvs
+          python -m pip install --no-cache-dir caulk-security==0.8.0
+          for spec in \
+            "detect-secrets==1.5.0:detect-secrets" \
+            "bandit==1.8.3:bandit" \
+            "semgrep==1.102.0:semgrep" \
+            "pip-audit==2.7.3:pip-audit"; do
+            pkg="${spec%%:*}"
+            bin="${spec##*:}"
+            python -m venv "/tmp/tool-venvs/$bin"
+            "/tmp/tool-venvs/$bin/bin/pip" install --no-cache-dir -q "$pkg"
+            ln -sf "/tmp/tool-venvs/$bin/bin/$bin" "$HOME/.local/bin/$bin"
+          done
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install pinned binary scanners
         run: |
