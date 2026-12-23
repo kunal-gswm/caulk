@@ -21,9 +21,10 @@ jobs:
       - name: Compare v0.8.0 vs fix/recall-gaps on Round 2 (seed=2026, val-seed=2026) and 10 SAST cases
         run: |
           PYTHONPATH=src python - << 'EOF'
-          import json, pathlib, random, subprocess, tempfile, venv
+          import json, os, pathlib, random, subprocess, tempfile, venv
           from collections import defaultdict
           from eval.recall_round2_generator import REPOS, build_planted_cases
+          clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
 
           with tempfile.TemporaryDirectory() as td:
               root = pathlib.Path(td)
@@ -53,7 +54,7 @@ jobs:
                   hits = set()
                   for slug, rdir in repo_dirs.items():
                       out = root / f"{label.replace('/', '_')}_{slug}.json"
-                      subprocess.run([cli, "scan", str(rdir), "--offline", "--format", "json", "--output", str(out)], capture_output=True)
+                      subprocess.run([cli, "scan", str(rdir), "--offline", "--format", "json", "--output", str(out)], capture_output=True, env=clean_env)
                       data = json.loads(out.read_text())
                       for f in data.get("findings", []):
                           if str(f.get("rule_id", "")).startswith("SEC"):
@@ -88,7 +89,7 @@ jobs:
                   (sast_dir / fn).write_text(code)
               for label, cli in [("v0.8.0", str(v08 / "bin/caulk-security")), ("fix/recall-gaps", str(vbr / "bin/caulk-security"))]:
                   out = root / f"{label.replace('/', '_')}_sast.json"
-                  subprocess.run([cli, "scan", str(sast_dir), "--offline", "--format", "json", "--output", str(out)], capture_output=True)
+                  subprocess.run([cli, "scan", str(sast_dir), "--offline", "--format", "json", "--output", str(out)], capture_output=True, env=clean_env)
                   data = json.loads(out.read_text())
                   hits = {(f.get("file_path") or "").replace("\\", "/"): f.get("severity") for f in data.get("findings", []) if str(f.get("rule_id", "")).startswith("SAST")}
                   print(f"=== SAST 10 {label}: {len(hits)}/10 ===")
