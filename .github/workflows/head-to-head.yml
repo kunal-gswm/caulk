@@ -32,7 +32,7 @@ jobs:
             pkg="${spec%%:*}"
             bin="${spec##*:}"
             python -m venv "/tmp/tool-venvs/$bin"
-            "/tmp/tool-venvs/$bin/bin/pip" install --no-cache-dir -q setuptools "$pkg"
+            "/tmp/tool-venvs/$bin/bin/pip" install --no-cache-dir -q "setuptools==75.8.0" "$pkg"
             echo "/tmp/tool-venvs/$bin/bin" >> "$GITHUB_PATH"
           done
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -172,7 +172,7 @@ jobs:
             pkg="${spec%%:*}"
             bin="${spec##*:}"
             python -m venv "/tmp/tool-venvs/$bin"
-            "/tmp/tool-venvs/$bin/bin/pip" install --no-cache-dir -q setuptools "$pkg"
+            "/tmp/tool-venvs/$bin/bin/pip" install --no-cache-dir -q "setuptools==75.8.0" "$pkg"
             echo "/tmp/tool-venvs/$bin/bin" >> "$GITHUB_PATH"
           done
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
