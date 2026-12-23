@@ -22,6 +22,7 @@ jobs:
       - name: Install pinned Python security tools
         run: |
           set -euo pipefail
+          echo "RUNNER_PYTHON=$(which python)" >> "$GITHUB_ENV"
           mkdir -p "$HOME/.local/bin" /tmp/tool-venvs
           python -m pip install --no-cache-dir caulk-security==0.8.0
           for spec in \
@@ -53,7 +54,7 @@ jobs:
       - name: Run synthetic recall evaluation
         run: |
           mkdir -p artifacts
-          PYTHONPATH=. python eval/head_to_head_runner.py recall --output artifacts/recall.json
+          PYTHONPATH=. "$RUNNER_PYTHON" eval/head_to_head_runner.py recall --output artifacts/recall.json
 
       - name: Upload synthetic recall artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -62,6 +63,7 @@ jobs:
           path: artifacts/recall.json
 
   real-repos:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -162,6 +164,7 @@ jobs:
       - name: Install pinned Python security tools
         run: |
           set -euo pipefail
+          echo "RUNNER_PYTHON=$(which python)" >> "$GITHUB_ENV"
           mkdir -p "$HOME/.local/bin" /tmp/tool-venvs
           python -m pip install --no-cache-dir caulk-security==0.8.0
           for spec in \
