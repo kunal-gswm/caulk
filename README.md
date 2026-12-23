@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml/badge.svg)](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/caulk-security.svg)](https://pypi.org/project/caulk-security/)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11-3.14](https://img.shields.io/badge/python-3.11--3.14-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Caulk%20Security%20Scanner-blue.svg?logo=github)](https://github.com/marketplace/actions/caulk-security-scanner)
 
@@ -213,6 +213,8 @@ caulk-security scan . --baseline path/to/baseline.json
 
 ## 8. GitHub Action
 
+> **Version Notice:** Use `v0.8.0` or later. Earlier releases (`v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.5.0`) lack the PR trust-model fixes (PR-head `.caulk.toml` bypass prevention, base-branch config handling, and `--no-ext-diff` PR-suppression checks landed in `v0.6.0`; base-branch `.caulk-baseline.json` handling landed in `v0.7.0` — see [CHANGELOG.md](CHANGELOG.md)).
+
 The first run on an existing repository will probably be red. Adopt Caulk in four steps:
 1. Run `caulk-security scan .` locally (or in CI) and review the initial `HIGH`/`CRITICAL` findings once.
 2. Run `caulk-security baseline create .` and commit `.caulk-baseline.json` (stores content hashes only, never secret values).
@@ -242,7 +244,8 @@ jobs:
           fetch-depth: 0
 
       - name: Run Caulk Security Checker
-        uses: kunal-gswm/caulk@v0.8.0
+        # Recommended for security-sensitive repos (pin to v0.8.0 commit SHA); readable alternative: kunal-gswm/caulk@v0.8.0
+        uses: kunal-gswm/caulk@8a55d9e21e2dbf6229d86a8ec381a98c9e27d9e6 # v0.8.0
         with:
           path: .
           severity-threshold: HIGH
