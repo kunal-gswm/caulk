@@ -52,7 +52,7 @@ jobs:
               for label, cli in [("v0.8.0", str(v08 / "bin/caulk-security")), ("fix/recall-gaps", str(vbr / "bin/caulk-security"))]:
                   hits = set()
                   for slug, rdir in repo_dirs.items():
-                      out = root / f"{label}_{slug}.json"
+                      out = root / f"{label.replace('/', '_')}_{slug}.json"
                       subprocess.run([cli, "scan", str(rdir), "--offline", "--format", "json", "--output", str(out)], capture_output=True)
                       data = json.loads(out.read_text())
                       for f in data.get("findings", []):
@@ -87,7 +87,7 @@ jobs:
               for _, fn, code in cases:
                   (sast_dir / fn).write_text(code)
               for label, cli in [("v0.8.0", str(v08 / "bin/caulk-security")), ("fix/recall-gaps", str(vbr / "bin/caulk-security"))]:
-                  out = root / f"{label}_sast.json"
+                  out = root / f"{label.replace('/', '_')}_sast.json"
                   subprocess.run([cli, "scan", str(sast_dir), "--offline", "--format", "json", "--output", str(out)], capture_output=True)
                   data = json.loads(out.read_text())
                   hits = {(f.get("file_path") or "").replace("\\", "/"): f.get("severity") for f in data.get("findings", []) if str(f.get("rule_id", "")).startswith("SAST")}
