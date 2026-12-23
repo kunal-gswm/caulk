@@ -232,6 +232,17 @@ Behavior change: database URLs, generic API keys, passwords and tracked .env fil
   - `DEP003`: Known Vulnerability in Dependency (optional OSV advisory integration)
 - **Dependency Parsers:** Native static parsing for `requirements.txt`, `pyproject.toml`, `package.json`, and `package-lock.json` (v1, v2, v3).
 - **Redaction Engine:** Comprehensive masking of sensitive tokens in terminal outputs, JSON reports, and diagnostic logs.
+
+[0.8.0]: https://github.com/kunal-gswm/caulk/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/kunal-gswm/caulk/compare/v0.6.2...v0.7.0
+[0.6.2]: https://github.com/kunal-gswm/caulk/compare/v0.6.1...v0.6.2
+[0.6.1]: https://github.com/kunal-gswm/caulk/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/kunal-gswm/caulk/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/kunal-gswm/caulk/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/kunal-gswm/caulk/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/kunal-gswm/caulk/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/kunal-gswm/caulk/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/kunal-gswm/caulk/releases/tag/v0.1.0
 - **Reporting:** Structured Rich terminal panels and deterministic machine-readable JSON reports.
 - **Testing & Quality Gates:** 78 unit and integration tests covering positive, negative, and false-positive cases with >85% code coverage.
 - **CI Workflow:** Automated GitHub Actions pipeline running test matrices on Ubuntu and Windows across Python 3.11, 3.12, and 3.13.

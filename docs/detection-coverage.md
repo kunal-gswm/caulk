@@ -13,11 +13,11 @@ Caulk emphasizes high-confidence, deterministic detections. This document outlin
 | `SEC001` | Private Key Material Exposed | `CRITICAL` | `CONFIRMED` | All files | Detects unencrypted private cryptographic keys (RSA, EC, DSA, OPENSSH, PGP) using deterministic ASN.1/PEM headers. |
 | `SEC002` | AWS Access Key ID Detected | `CRITICAL` | `HIGH` | All files | Detects 20-character AWS Access Key IDs (`AKIA` / `ASIA` prefixes), excluding uniform dummy character runs. |
 | `SEC003` | GitHub Personal Access Token Detected | `CRITICAL` | `HIGH` | All files | Detects personal access tokens, fine-grained tokens, and OAuth keys (`ghp_`, `github_pat_`, `gho_`, `ghs_`). |
-| `SEC004` | Google Cloud API Key Detected | `HIGH` | `HIGH` | All files | Detects 39-character Google Cloud/Firebase API keys (`AIza` prefix). |
+| `SEC004` | Google Cloud API Key Detected | `MEDIUM` | `MEDIUM` | All files | Detects 39-character Google Cloud/Firebase API keys (`AIza` prefix). |
 | `SEC005` | Slack Incoming Webhook URL Detected | `HIGH` | `HIGH` | All files | Detects unauthenticated incoming Slack webhook URLs (`https://hooks.slack.com/services/...`). |
-| `SEC006` | Database Connection String with Credentials | `HIGH` | `HIGH` | All files | Detects database connection URIs (`postgres://`, `mysql://`, `mongodb://`, `redis://`) containing embedded non-placeholder credentials. |
-| `SEC007` | Hardcoded Secret Assigned to Credential Variable | `HIGH` | `MEDIUM` | Source code & configs | Detects quoted/unquoted assignments to credential variables (including prefixed names like `db_password`, `jwt_secret`, `aws_secret_key`) with non-placeholder values. |
-| `SEC008` | Sensitive Environment File Committed to Repository | `HIGH` | `HIGH` | `.env*` | Detects `.env`, `.env.local`, `.env.production` files containing active assignments. Does not flag `.env.example` or templates. |
+| `SEC006` | Database Connection String with Credentials | `MEDIUM` | `MEDIUM` | All files | Detects database connection URIs (`postgres://`, `mysql://`, `mongodb://`, `redis://`) containing embedded non-placeholder credentials. |
+| `SEC007` | Hardcoded Secret Assigned to Credential Variable | `MEDIUM` | `MEDIUM` | Source code & configs | Detects quoted/unquoted assignments to credential variables (including prefixed names like `db_password`, `jwt_secret`, `aws_secret_key`) with non-placeholder values. |
+| `SEC008` | Sensitive Environment File Committed to Repository | `MEDIUM` | `MEDIUM` | `.env*` | Detects `.env`, `.env.local`, `.env.production` files containing plausible credential assignments. Does not flag `.env.example` or templates. |
 | `SEC009` | Provider API or Package Registry Token Detected | `CRITICAL` | `HIGH` | All files | Detects high-signal Stripe live keys, Slack tokens (`xox*`), PyPI API tokens, and npm access tokens. |
 
 ### B. Security Configuration (`CONFIGURATION`)
@@ -31,16 +31,19 @@ Caulk emphasizes high-confidence, deterministic detections. This document outlin
 
 ### C. Dependency Manifests & Inventory (`DEPENDENCY`)
 
-Caulk includes 2 built-in deterministic dependency rules in the default rule registry (`DEP001` and `DEP002`), which operate fully offline:
+Caulk includes 5 built-in deterministic dependency and npm hygiene rules in the default rule registry (`DEP001`, `DEP002`, and `NPM001`–`NPM003`), which operate fully offline (see also [docs/javascript.md](javascript.md) and [docs/rules.md](rules.md)):
 
 | Rule ID | Title | Severity | Confidence | Target Files | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `DEP001` | Wildcard or Completely Unpinned Dependency Version | `LOW` | `HIGH` | `package.json`, `requirements.txt`, `pyproject.toml` | Identifies packages specified as `*` or `latest` or naked package names without version constraints. |
 | `DEP002` | Application Manifest Present Without Corresponding Lockfile | `INFO` | `HIGH` | `package.json` (per directory) | Flags package directories containing `package.json` without a corresponding committed lockfile (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`). |
+| `NPM001` | Suspicious npm Lifecycle Script | `MEDIUM` | `MEDIUM` | `package.json` | Detects `preinstall`/`install`/`postinstall` scripts that fetch or pipe remote code to a shell. |
+| `NPM002` | Non-Registry npm Dependency Specifier | `MEDIUM` / `LOW` | `HIGH` | `package.json` | Flags git, HTTP, and external tarball dependency specs (`LOW` when commit-SHA-pinned). |
+| `NPM003` | Insecure or Unverified npm Lockfile Package | `HIGH` / `MEDIUM` | `HIGH` | `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml` | Flags cleartext `http://` tarball URLs (`HIGH`, including `yarn.lock` and `pnpm-lock.yaml`) or missing `integrity` on `https://` registry tarballs (`MEDIUM`). |
 
 #### Optional OSV Advisory Lookups (`DEP003`)
 
-In addition to the 19 default built-in offline rules, Caulk can optionally query the public OSV.dev batch API (`/v1/querybatch` + `/v1/vulns/{id}` hydration) for verified security advisories against pinned lockfile dependencies (`package-lock.json`, `requirements.txt`, `uv.lock`, `poetry.lock`) when explicitly requested:
+In addition to the 22 default built-in offline rules, Caulk can optionally query the public OSV.dev batch API (`/v1/querybatch` + `/v1/vulns/{id}` hydration) for verified security advisories against pinned lockfile dependencies (`package-lock.json`, `requirements.txt`, `uv.lock`, `poetry.lock`) when explicitly requested:
 
 | Finding ID | Title | Severity | Confidence | Target Files | Description |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -48,7 +51,7 @@ In addition to the 19 default built-in offline rules, Caulk can optionally query
 
 ### D. Git History Secret Scanning (`HISTORICAL`) — Added in v0.3.0
 
-Caulk includes a dedicated Git history inspection subsystem (`caulk-security history scan`) reusing the deterministic secret rules (`SEC001`–`SEC008`) across all reachable commits in the repository:
+Caulk includes a dedicated Git history inspection subsystem (`caulk-security history scan`) reusing the deterministic secret rules (`SEC001`–`SEC009`) across all reachable commits in the repository:
 
 - **Attribution:** Maps findings directly to commit SHA, author name/email, author timestamp (ISO 8601), and commit message subject.
 - **Deduplication:** Uses parent-blob comparison to report findings exclusively in the commit where the secret was introduced or modified.
@@ -141,6 +144,6 @@ All log findings apply to user-supplied Nginx/Apache access and error logs and a
 
 ## 5. Planned Checks (Future Milestones)
 
-1. **Lockfile Parsing Extensions:** Full parsers for `yarn.lock` (v1/v2), `pnpm-lock.yaml`, and `Pipfile.lock`.
+1. **Lockfile Parsing Extensions:** Full dependency-tree version/integrity parsing for `yarn.lock` (v1/v2), `pnpm-lock.yaml`, and `Pipfile.lock` (beyond `NPM003`'s cleartext `http://` tarball URL check).
 2. **Infrastructure-as-Code (IaC) Rules:** Terraform/OpenTofu misconfigurations and GitHub Actions workflow checks.
 3. **Additional SAST Patterns:** Python SSRF heuristics on unchecked URL fetching.

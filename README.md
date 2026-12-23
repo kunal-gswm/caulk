@@ -40,7 +40,7 @@ Caulk combines six focused inspection capabilities in a single CLI (`caulk-secur
 | Subsystem | Command | Rules / IDs | Key Capabilities |
 | :--- | :--- | :--- | :--- |
 | **Source Scanner** | `caulk-security scan <PATH>` | `SEC001`–`SEC009`, `CFG001`–`CFG004`, `DEP001`–`DEP002`, `DEP003`*, `NPM001`–`NPM003`, `SAST001`–`SAST004` | Secrets, Django/Flask/CORS/Docker misconfigs, dependency pinning, npm manifest/lockfile hygiene, optional OSV CVEs (`--check-vulns`), Python AST taint analysis |
-| **Git History Scanner** | `caulk-security history scan <PATH>` | `SEC001`–`SEC008` | Commit attribution, deleted/replaced secret recovery, blob caching, shallow-clone fail-closed guard |
+| **Git History Scanner** | `caulk-security history scan <PATH>` | `SEC001`–`SEC009` | Commit attribution, deleted/replaced secret recovery, blob caching, shallow-clone fail-closed guard |
 | **Web Security Inspector** | `caulk-security web scan <URL>` | `WEB001`–`WEB022` | HTTPS/TLS cert & protocol checks, redirect chains, 7 security headers, cookies, mixed content, CORS, exposed files, `security.txt`, `robots.txt`, `.js.map` |
 | **Offline Log Analyzer** | `caulk-security logs analyze <FILE>` | `LOG001`–`LOG007` | Nginx & Apache access/error log parsing, traversal/SQLi probe indicators, unusual methods, scanner UAs, 4xx/5xx & auth-failure spikes |
 | **Reporting & CI** | `--format text\|json\|sarif` | — | Rich terminal cards, deterministic JSON, SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.8.0`), pre-commit hook |
@@ -101,7 +101,7 @@ caulk-security web scan https://example.com
 # Analyze a local Nginx or Apache log file offline
 caulk-security logs analyze nginx-access.log
 
-# List all 19 built-in working-tree rules
+# List all 22 built-in working-tree rules (see docs/rules.md for full inventory)
 caulk-security rules list
 ```
 
@@ -330,7 +330,7 @@ uv run mypy src
 - **Legacy TLS probing (`WEB005`):** Probing `TLSv1` / `TLSv1.1` depends on whether the host's OpenSSL build permits legacy client handshakes.
 - **Web crawling:** Unauthenticated, read-only, same-origin, and bounded by `--max-pages` / `--max-depth`.
 - **Log analysis:** Pattern-based suspicious indicators only; log lines alone cannot confirm whether an attack succeeded.
-- **False positives & negatives:** Deterministic rules can still flag test fixtures or miss obfuscated patterns. In `SEC007`, plausible 6–11 character credential assignments are reported at `MEDIUM` severity, while values under 6 characters or matching placeholder/dummy filters are not flagged. See [docs/detection-coverage.md](docs/detection-coverage.md).
+- **False positives & negatives:** Deterministic rules can still flag test fixtures or miss obfuscated patterns. In `SEC007`, plausible 6–11 character credential assignments are reported at `MEDIUM` severity, while values under 6 characters or matching placeholder/dummy filters are not flagged. See [docs/detection-coverage.md](docs/detection-coverage.md) and [docs/rules.md](docs/rules.md).
 - **Non-production secret path calibration (`SEC001`, `SEC006`, `SEC007`, `SEC008`):** Findings are still reported (never excluded) and downgraded centrally in `src/caulk/scanner.py` (`adjust_finding_severity_and_confidence`) to `LOW` severity and `LOW` confidence when the relative path matches:
   - **Tests & fixtures:** path segments `test`, `tests`, `testing`, `__tests__`, `spec`, `specs`, `fixture`, `fixtures`, `e2e`, `loadtests`, `visual-tests`, `testdata`, `test_data`, `test_project`, `test_projects`, `tests_*` directories; filenames starting with `test_` / `test-` or ending with `_test.py`, `_tests.py`, `_testing.py`, `_test.go`, `_test.php`, `_tests.php`, `.tavern.yml`, `.tavern.yaml`, `.spec.ts`, `.spec.js`, `.test.ts`, `.test.js`.
   - **Examples & samples:** path segments `example`, `examples`, `sample`, `samples`; filenames containing `.example.` / `.sample.` or ending with `_example.*` / `_sample.*`.
