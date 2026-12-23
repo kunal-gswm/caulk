@@ -108,24 +108,26 @@ Pinned commits are listed in `eval/head_to_head_repos.md`. All tools ran with ze
 
 Default gates applied: **Caulk** `HIGH+`, **Gitleaks** any finding, **TruffleHog** any finding, **Bandit** `HIGH`, **Semgrep** any `ERROR`/`WARNING`, **OSV-Scanner** any finding.
 
-| Repository | Caulk (`HIGH+`) | Gitleaks (any) | TruffleHog (any) | Bandit (`HIGH`) | Semgrep (`E/W`) | OSV-Scanner (any) |
-| --- | --- | --- | --- | --- | --- | --- |
-| `locustio/locust` | PASS (0) | FAIL (1) | FAIL (9) | FAIL (4) | FAIL (2) | FAIL (138) |
-| `Tautulli/Tautulli` | PASS (0) | FAIL (36) | FAIL (16) | FAIL (53) | FAIL (76) | FAIL (31) |
-| `nicolargo/glances` | PASS (0) | PASS (0) | FAIL (22) | PASS (0) | FAIL (1) | FAIL (14) |
-| `fastapi-admin/fastapi-admin` | FAIL (1) | PASS (0) | PASS (0) | PASS (0) | FAIL (1) | FAIL (72) |
-| `benavlabs/FastAPI-boilerplate` | PASS (0) | FAIL (6) | FAIL (4) | FAIL (2) | FAIL (2) | PASS (0) |
-| `fastapi-practices/fastapi-best-architecture` | PASS (0) | FAIL (2) | PASS (0) | FAIL (1) | FAIL (12) | FAIL (5) |
-| `nsidnev/fastapi-realworld-example-app` | PASS (0) | PASS (0) | FAIL (2) | PASS (0) | PASS (0) | FAIL (165) |
-| `wooey/Wooey` | PASS (0) | PASS (0) | PASS (0) | FAIL (2) | FAIL (3) | FAIL (109) |
-| `mozilla/addons-server` | FAIL (2) | FAIL (20) | FAIL (7) | FAIL (4) | FAIL (10) | FAIL (17) |
-| `graphite-project/graphite-web` | PASS (0) | PASS (0) | PASS (0) | FAIL (5) | FAIL (4) | FAIL (133) |
-| `mongo-express/mongo-express` | PASS (0) | FAIL (1) | FAIL (18) | PASS (0) | PASS (0) | FAIL (44) |
-| `parse-community/parse-server` | PASS (0) | FAIL (17) | FAIL (9) | PASS (0) | FAIL (8) | FAIL (128) |
-| `hagopj13/node-express-boilerplate` | PASS (0) | FAIL (3) | PASS (0) | PASS (0) | PASS (0) | FAIL (213) |
-| `documenso/documenso` | PASS (0) | FAIL (22) | FAIL (36) | PASS (0) | FAIL (1) | FAIL (35) |
-| `vercel/commerce` | PASS (0) | PASS (0) | PASS (0) | PASS (0) | PASS (0) | FAIL (21) |
-| **Failing Repos (/15)** | **2 / 15** | **8 / 15** | **9 / 15** | **7 / 15** | **10 / 15** | **14 / 15** |
+| Repository | Caulk (`HIGH+`) | Gitleaks (any) | TruffleHog (any) | Bandit (`HIGH`) | Semgrep (`E/W`) | OSV-Scanner (any) | Blind Labels (Sample Only) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `locustio/locust` | PASS (0) | FAIL (1) | FAIL (9) | FAIL (4) | FAIL (2) | FAIL (138) | `not labelled` |
+| `Tautulli/Tautulli` | PASS (0) | FAIL (36) | FAIL (16) | FAIL (53) | FAIL (76) | FAIL (31) | `0 true, 1 false, 1 unsure` |
+| `nicolargo/glances` | PASS (0) | PASS (0) | FAIL (22) | PASS (0) | FAIL (1) | FAIL (14) | `0 true, 9 false` |
+| `fastapi-admin/fastapi-admin` | FAIL (1) | PASS (0) | PASS (0) | PASS (0) | FAIL (1) | FAIL (72) | `0 true, 1 false` (Caulk `HIGH+` = `false`) |
+| `benavlabs/FastAPI-boilerplate` | PASS (0) | FAIL (6) | FAIL (4) | FAIL (2) | FAIL (2) | PASS (0) | `0 true, 10 false, 1 unsure` |
+| `fastapi-practices/fastapi-best-architecture` | PASS (0) | FAIL (2) | PASS (0) | FAIL (1) | FAIL (12) | FAIL (5) | **`1 true`** (Gitleaks + Caulk `MEDIUM`), `1 false` |
+| `nsidnev/fastapi-realworld-example-app` | PASS (0) | PASS (0) | FAIL (2) | PASS (0) | PASS (0) | FAIL (165) | `0 true, 1 false` |
+| `wooey/Wooey` | PASS (0) | PASS (0) | PASS (0) | FAIL (2) | FAIL (3) | FAIL (109) | `not labelled` |
+| `mozilla/addons-server` | FAIL (2) | FAIL (20) | FAIL (7) | FAIL (4) | FAIL (10) | FAIL (17) | `0 true, 15 false, 1 unsure` (Caulk `HIGH+` = `0/2 true`) |
+| `graphite-project/graphite-web` | PASS (0) | PASS (0) | PASS (0) | FAIL (5) | FAIL (4) | FAIL (133) | `not labelled` |
+| `mongo-express/mongo-express` | PASS (0) | FAIL (1) | FAIL (18) | PASS (0) | PASS (0) | FAIL (44) | `not labelled` |
+| `parse-community/parse-server` | PASS (0) | FAIL (17) | FAIL (9) | PASS (0) | FAIL (8) | FAIL (128) | `0 true, 26 false` |
+| `hagopj13/node-express-boilerplate` | PASS (0) | FAIL (3) | PASS (0) | PASS (0) | PASS (0) | FAIL (213) | `0 true, 3 false` |
+| `documenso/documenso` | PASS (0) | FAIL (22) | FAIL (36) | PASS (0) | FAIL (1) | FAIL (35) | `0 true, 3 false` |
+| `vercel/commerce` | PASS (0) | PASS (0) | PASS (0) | PASS (0) | PASS (0) | FAIL (21) | `0 true, 1 false` (`detect-secrets` item; OSV `not labelled`) |
+| **Failing Repos (/15)** | **2 / 15** | **8 / 15** | **9 / 15** | **7 / 15** | **10 / 15** | **14 / 15** | — |
+
+> **Note:** The "Blind Labels (Sample Only)" column reflects only the `75`-item stratified sample from Section 4 (plus manual inspection of all `3` Caulk `HIGH+` findings). Dependency advisories (`OSV-Scanner`), `Bandit HIGH`, and `Semgrep` findings were not in the 75-item draw, so a `0 true` sample entry does not prove every failing tool's findings on that repo were false alarms.
 
 - **Caulk `HIGH+` failures (3 findings across 2 repos):** All `3` were inspected and labelled **false** (`0/3` true): `1` `CFG002` (`HIGH`) in an example app, `1` `SEC001` (`CRITICAL`) in a local-development config key, and `1` `SAST002` (`HIGH`) in a documentation build helper script.
 - **Other tool failures vs. blind labels:** Only `2` Gitleaks items (`1` true, `1` false) and `1` TruffleHog item (`0` true, `1` false) appeared in the 75-item blind sample; no Bandit `HIGH`, Semgrep, or OSV-Scanner items were in the 75-item draw.
@@ -202,7 +204,7 @@ Verified against `src/caulk/rules/dependencies.py` and fixture scans using `caul
 
 ### Where Caulk Adds Nothing
 - **Python SAST breadth:** Bandit (`10/10` synthetic, `1,798` non-`B101` real findings) and Semgrep (`p/python`, `110` SAST findings on unseen repos) cover far more bug classes than Caulk's 4 SAST rules (`3` SAST findings across 15 unseen repos).
-- **Dependency CVE coverage:** `osv-scanner` (`1,125` advisories vs. Caulk's `537` total dep findings) covers `poetry.lock`, `pnpm-lock.yaml`, `yarn.lock`, and `uv.lock` with lower overhead.
+- **Dependency CVE coverage:** `osv-scanner` (`1,125` advisories vs. Caulk's `537` total dep findings) covers `yarn.lock` and `pnpm-lock.yaml` (which Caulk does not parse for `DEP003`; Caulk does parse `uv.lock` and `poetry.lock`) and runs faster (`43.4s` vs `70.8s`).
 - **Standalone secret precision over Gitleaks:** On the 75-item blind sample, Caulk's `207` Caulk-only secret findings had `0/25` true positives, and Caulk missed `xoxb-` Slack bot tokens that Gitleaks and `detect-secrets` caught.
 
 ### Where Caulk Adds Something
