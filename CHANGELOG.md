@@ -9,13 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-*Note: Changes below are **not independently evaluated** yet.*
+*Evaluation note: Multi-seed Round 2 secret recall (`998/1,000`) and untuned synthetic SAST (`18/20` TP, `0/10` FP) were measured on this branch; the `SEC005` Slack token and SAST changes are **not independently evaluated** on unseen real-world positives.*
 
 ### Added / Changed
-- **`SEC005` Slack API/App Tokens:** Added detection for `xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, and `xapp-` Slack token formats (`HIGH` severity in production paths, capped at `MEDIUM` in test/doc paths) with placeholder filtering and redacted evidence (`{prefix}-[REDACTED_SLACK_TOKEN]`).
-- **`SAST002` Parameter Taint & `shlex.quote` Handling:** Function parameters passed to `os.system()`, `os.popen()`, or `subprocess` calls with `shell=True` are now flagged at `MEDIUM` severity (upgraded to `HIGH` when traced from untrusted input), with `shlex.quote()` recognized as a sanitizer.
-- **`SAST004` `pickle` / `marshal` Coverage:** Non-constant arguments passed to `pickle.load(s)`, `cPickle`, and `marshal.load(s)` are now flagged at `MEDIUM` severity (`HIGH` when tainted by untrusted web input; constant/literal bytes remain unflagged).
-- **`SEC007` Narrower Locale Skip:** Restricted locale/translation skipping to translation file types (`.po`, `.pot`, `.xlf`, `.xliff`, `.json` under locale directories, and `.yaml`/`.yml` UI phrase values under locale directories); code and config files under `i18n/`, `locales/`, `translations/`, and `lang/` (e.g., `i18n/config.py`) are scanned normally.
+- **`SEC005` Slack API/App Tokens:** Added detection for structured `xoxb-`, `xoxp-`, `xoxa-`, `xoxr-` (with numeric workspace/user ID segments) and `xapp-` Slack token formats (`HIGH` severity in production paths, capped at `MEDIUM` in test/doc paths) with placeholder filtering and redacted evidence (`{prefix}-[REDACTED_SLACK_TOKEN]`). *(Not independently evaluated.)*
+- **`SAST002` Parameter Taint & `shlex.quote` Handling:** Function parameters passed to `os.system()`, `os.popen()`, or `subprocess` calls with `shell=True` are now flagged at `MEDIUM` severity (upgraded to `HIGH` when traced from untrusted input), with `shlex.quote()` recognized as a sanitizer. *(Not independently evaluated.)*
+- **`SAST004` `pickle` / `marshal` Coverage:** Non-constant arguments passed to `pickle.load(s)`, `cPickle`, and `marshal.load(s)` are now flagged at `MEDIUM` severity as dangerous-pattern advisories, not confirmed vulnerabilities (`HIGH` when tainted by untrusted web input; constant/literal bytes remain unflagged). *(Not independently evaluated.)*
+- **`SEC007` Narrower Locale Skip:** Restricted locale/translation skipping to translation file types (`.po`, `.pot`, `.xlf`, `.xliff`, `.json` under locale directories by design, and `.yaml`/`.yml` UI phrase values under locale directories); code and config files under `i18n/`, `locales/`, `translations/`, and `lang/` (e.g., `i18n/config.py`) are scanned normally (`998/1,000` multi-seed Round 2 recall).
 - **Deterministic Round 2 Generator:** Sorted filesystem traversal in `eval/recall_round2_generator.py` and added `--val-seed` for reproducible evaluation runs.
 
 ---

@@ -17,7 +17,7 @@ def _scan_text(tmp_path: pathlib.Path, rel_path: str, content: str):
 
 # 1. Slack tokens (xoxb-, xoxp-, xoxa-, xoxr-, xapp-)
 def test_sec005_detects_slack_api_tokens(tmp_path: pathlib.Path) -> None:
-    for prefix in ("xoxb", "xoxp", "xoxa", "xoxr", "xapp"):
+    for prefix in ("xoxb", "xoxp", "xoxa", "xoxr"):
         sub = tmp_path / prefix
         token = "-".join([prefix, "918273645012", "837465910283", "kLmNpQrStUvWxYz9a8b7c6d5e4"])
         findings = _scan_text(sub, "src/notify.py", f'SLACK_TOKEN = "{token}"\n')
@@ -26,13 +26,25 @@ def test_sec005_detects_slack_api_tokens(tmp_path: pathlib.Path) -> None:
         assert sec5[0].severity == Severity.HIGH
         assert token not in sec5[0].evidence
 
+    xapp_tok = "-".join(
+        ["xapp", "1", "A0918273645", "9182736450123", "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d"]
+    )
+    xapp_findings = _scan_text(tmp_path / "xapp", "src/app.py", f'APP_TOKEN = "{xapp_tok}"\n')
+    sec5_xapp = [f for f in xapp_findings if f.rule_id == "SEC005"]
+    assert len(sec5_xapp) == 1
+    assert sec5_xapp[0].severity == Severity.HIGH
+    assert xapp_tok not in sec5_xapp[0].evidence
+
 
 def test_sec005_skips_slack_placeholders_and_caps_test_paths(tmp_path: pathlib.Path) -> None:
     ph_findings = _scan_text(
         tmp_path / "ph",
         "src/docs.py",
-        'EXAMPLE = "' + "xox" + 'b-0000000000-0000000000-xxxxxxxxxxxx"\n'
-        'SAMPLE = "' + "xox" + 'p-your-slack-token-placeholder"\n',
+        'A = "' + "xox" + 'b-your-slack-token"\n'
+        'B = "' + "xox" + 'b-fake-differential-do-not-echo"\n'
+        'C = "' + "xox" + 'p-user-token-12345"\n'
+        'D = "' + "xox" + 'b-unit-test-canary-do-not-echo"\n'
+        'E = "' + "xapp" + '-not-a-real-app-token"\n',
     )
     assert not [f for f in ph_findings if f.rule_id == "SEC005"]
 

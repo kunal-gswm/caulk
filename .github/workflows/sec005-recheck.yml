@@ -1,0 +1,122 @@
+name: SEC005 Recheck (Temporary)
+
+on:
+  push:
+    branches:
+      - fix/recall-gaps
+
+jobs:
+  slack-planted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Check planted head-to-head Slack token recall (v0.8.0 vs branch)
+        run: |
+          python - << 'EOF'
+          import json, os, pathlib, secrets, string, subprocess, tempfile, venv
+          clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+          def rstr(n):
+              a = string.ascii_letters + string.digits
+              return "".join(secrets.SystemRandom().choice(a) for _ in range(n))
+          # Realistic head-to-head Round 1 Slack token shape: xoxb-<12digits>-<12digits>-<24alnum>
+          d1 = "".join(secrets.SystemRandom().choice(string.digits) for _ in range(12))
+          d2 = "".join(secrets.SystemRandom().choice(string.digits) for _ in range(12))
+          tok = f"xoxb-{d1}-{d2}-{rstr(24)}"
+          with tempfile.TemporaryDirectory() as td:
+              root = pathlib.Path(td)
+              v08, vbr, sdir = root / "v08", root / "vbr", root / "src"
+              venv.create(v08, with_pip=True)
+              venv.create(vbr, with_pip=True)
+              subprocess.run([str(v08 / "bin/pip"), "install", "-q", "caulk-security==0.8.0"], check=True)
+              subprocess.run([str(vbr / "bin/pip"), "install", "-q", "."], check=True)
+              sdir.mkdir()
+              (sdir / "notify.py").write_text(f'SLACK_TOKEN = "{tok}"\n', encoding="utf-8")
+              for lbl, cli in [("v0.8.0", str(v08 / "bin/caulk-security")), ("fix/recall-gaps", str(vbr / "bin/caulk-security"))]:
+                  out = root / f"{lbl.replace('/', '_')}.json"
+                  subprocess.run([cli, "scan", str(sdir), "--no-config", "--offline", "--format", "json", "--output", str(out)], env=clean_env, capture_output=True)
+                  sec5 = [f for f in json.loads(out.read_text()).get("findings", []) if f.get("rule_id") == "SEC005"]
+                  print(f"{lbl}: SEC005_count={len(sec5)}")
+          EOF
+
+  sec005-noise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix:
+        include:
+          - {slug: u-locust, repo: locustio/locust, sha: 95cad0ba06979bcaacdcfd595d3bcc7c0567b601, group: unseen}
+          - {slug: u-tautulli, repo: Tautulli/Tautulli, sha: 457b42f3bf32ce13e73c2aef4dc8b7f7a2df3a55, group: unseen}
+          - {slug: u-glances, repo: nicolargo/glances, sha: 5e858c160c67b15bc807d5a55e08bb806e6dd43c, group: unseen}
+          - {slug: u-fastapi-admin, repo: fastapi-admin/fastapi-admin, sha: d89f3f2b9d0315789118eafad20e733371c5cb17, group: unseen}
+          - {slug: u-fastapi-boiler, repo: benavlabs/FastAPI-boilerplate, sha: 2d0ca1a79a09f6b4ec2c23520d6d63496536489a, group: unseen}
+          - {slug: u-fastapi-best, repo: fastapi-practices/fastapi-best-architecture, sha: 399590a844ed03a6890a7518386a51574c9c7bfb, group: unseen}
+          - {slug: u-fastapi-real, repo: nsidnev/fastapi-realworld-example-app, sha: 029eb7781c60d5f563ee8990a0cbfb79b244538c, group: unseen}
+          - {slug: u-wooey, repo: wooey/Wooey, sha: 56370ae795b964a3be17cb84572495a1b493cc09, group: unseen}
+          - {slug: u-addons, repo: mozilla/addons-server, sha: 9274e9453490c9c1e786cb3291f63f0b1f9d06e6, group: unseen}
+          - {slug: u-graphite, repo: graphite-project/graphite-web, sha: 8e4b37db0dd1d3792f0967ba496944b329be7e52, group: unseen}
+          - {slug: u-mongo-express, repo: mongo-express/mongo-express, sha: fda0e900083af6172ac90b01825b26642d92cb4f, group: unseen}
+          - {slug: u-parse-server, repo: parse-community/parse-server, sha: cc2b6620940c0b3ea9d0e736504328a41d6ee60e, group: unseen}
+          - {slug: u-node-boiler, repo: hagopj13/node-express-boilerplate, sha: 179ae84efec61b14206d0305d941daed6c6d07f9, group: unseen}
+          - {slug: u-documenso, repo: documenso/documenso, sha: 1af80278910157ec04783552cfeafd2ce017fbad, group: unseen}
+          - {slug: u-commerce, repo: vercel/commerce, sha: f7521d57d29f0eb3d23c1399cf9bb299d61fcd21, group: unseen}
+          - {slug: r6-pgadmin4, repo: pgadmin-org/pgadmin4, sha: 16dccabb335833484012770ec1674dc9eeef9b90, group: biased_r6}
+          - {slug: r6-microblog, repo: miguelgrinberg/microblog, sha: a975ef64864354867c88e0ed3a17ba7d17dca752, group: biased_r6}
+          - {slug: r6-lemur, repo: Netflix/lemur, sha: 3a3c2c201d42db0eed06e79297eb8dc252c39288, group: biased_r6}
+          - {slug: r6-pyload, repo: pyload/pyload, sha: daaeaeb846522104ffb83d31da233ad9e5e5fb32, group: biased_r6}
+          - {slug: r6-agenta, repo: agenta-ai/agenta, sha: 5fdadf446b7f917d5ab4e593e9404f8d9ff283d8, group: biased_r6}
+          - {slug: r6-openhands, repo: All-Hands-AI/OpenHands, sha: e0e833d08c8694f62eed11fe80cf8715852c5023, group: biased_r6}
+          - {slug: r6-onyx, repo: onyx-dot-app/onyx, sha: 7c278ac42b570bd754264031d6ce1b157055d2b4, group: biased_r6}
+          - {slug: r6-authentik, repo: goauthentik/authentik, sha: e3adcabb1797e3c59a855262bcaacd797835c425, group: biased_r6}
+          - {slug: r6-pretix, repo: pretix/pretix, sha: d30f758242dbcc1ad41b8bf92132ca3690430f41, group: biased_r6}
+          - {slug: r6-horilla, repo: horilla-opensource/horilla, sha: ffffdbd0dd6a2e8e8cea744c3f5300114c1829ea, group: biased_r6}
+          - {slug: r7-superset, repo: apache/superset, sha: c7790dd5d6bb0f6e0061efb2a832c5b745697fcf, group: biased_r7}
+          - {slug: r7-octoprint, repo: OctoPrint/OctoPrint, sha: 7ec56f4b563c3d410651f188ddf71403fae34764, group: biased_r7}
+          - {slug: r7-flasky, repo: miguelgrinberg/flasky, sha: 3beedd640b9146b0bd65c8c2ecf402b01798bc33, group: biased_r7}
+          - {slug: r7-dockerflask, repo: nickjj/docker-flask-example, sha: 28e6389901f3245999ce03be425050313f2a65d7, group: biased_r7}
+          - {slug: r7-polar, repo: polarsource/polar, sha: 118496968abd065dc885d08b5be764f2237018b8, group: biased_r7}
+          - {slug: r7-filecodebox, repo: vastsa/FileCodeBox, sha: 12b3923c7f9bc490d04d4c61e73e96037b023186, group: biased_r7}
+          - {slug: r7-mcpforge, repo: IBM/mcp-context-forge, sha: 569d72bd92b58f6bc2e6e2e912db8bd67dc904be, group: biased_r7}
+          - {slug: r7-jumpserver, repo: jumpserver/jumpserver, sha: 58eaa7f77e42f9b258e94d4cc01803a716e88526, group: biased_r7}
+          - {slug: r7-awx, repo: ansible/awx, sha: 007e21f7c044206716b88dc561dda0871a604a71, group: biased_r7}
+          - {slug: r7-weblate, repo: WeblateOrg/weblate, sha: 68c67d0a7bd53afe9e3fbfb861d0f3be5212aaf8, group: biased_r7}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Check SEC005 on ${{ matrix.repo }}
+        run: |
+          python - << 'EOF'
+          import json, os, pathlib, subprocess, tempfile, venv
+          repo, sha, group, slug = "${{ matrix.repo }}", "${{ matrix.sha }}", "${{ matrix.group }}", "${{ matrix.slug }}"
+          clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+          with tempfile.TemporaryDirectory() as td:
+              root = pathlib.Path(td)
+              vbr = root / "vbr"
+              venv.create(vbr, with_pip=True)
+              subprocess.run([str(vbr / "bin/pip"), "install", "-q", "."], check=True)
+              rdir = root / "repo"
+              rdir.mkdir()
+              subprocess.run(["git", "init"], cwd=rdir, check=True, capture_output=True)
+              subprocess.run(["git", "remote", "add", "origin", f"https://github.com/{repo}.git"], cwd=rdir, check=True, capture_output=True)
+              subprocess.run(["git", "fetch", "--depth", "1", "origin", sha], cwd=rdir, check=True, capture_output=True)
+              subprocess.run(["git", "checkout", "FETCH_HEAD"], cwd=rdir, check=True, capture_output=True)
+              out = root / "out.json"
+              subprocess.run([str(vbr / "bin/caulk-security"), "scan", str(rdir), "--no-config", "--offline", "--category", "secret", "--format", "json", "--output", str(out)], env=clean_env, capture_output=True)
+              sec5 = [
+                  {"severity": f.get("severity"), "path": (f.get("file_path") or "").replace("\\", "/"), "line": int(f.get("line_number") or 0), "evidence": f.get("evidence")}
+                  for f in json.loads(out.read_text()).get("findings", [])
+                  if f.get("rule_id") == "SEC005"
+              ]
+              pathlib.Path(f"sec5_{slug}.json").write_text(json.dumps({"repo": repo, "sha": sha, "group": group, "sec005": sec5}, indent=2))
+          EOF
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sec5-${{ matrix.slug }}
+          path: sec5_${{ matrix.slug }}.json

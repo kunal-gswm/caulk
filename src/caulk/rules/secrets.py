@@ -401,7 +401,8 @@ class SlackWebhookRule(Rule):
     _PATTERN = re.compile(
         r"https://hooks\.slack\.com/services/(T[A-Za-z0-9_]+)/(B[A-Za-z0-9_]+)/([A-Za-z0-9_]+)"
     )
-    _TOKEN_PATTERN = re.compile(r"\b((?:xox[bpar]|xapp)-[0-9A-Za-z-]{10,})\b")
+    _XOX_TOKEN_PATTERN = re.compile(r"\b(xox[bpar]-[0-9]{8,}(?:-[0-9]{8,})+-[0-9A-Za-z]{12,})\b")
+    _XAPP_TOKEN_PATTERN = re.compile(r"\b(xapp-[0-9]+-[A-Za-z0-9]+-[0-9]{8,}-[0-9A-Za-z]{16,})\b")
 
     def scan_file(self, file: DiscoveredFile, context: ScanContext) -> list[Finding]:
         findings: list[Finding] = []
@@ -427,35 +428,36 @@ class SlackWebhookRule(Rule):
                     )
                 )
 
-            for match in self._TOKEN_PATTERN.finditer(line):
-                full_token = match.group(1)
-                prefix, _, body = full_token.partition("-")
-                if len(full_token) < 20 or is_placeholder_string(full_token):
-                    continue
-                body_lower = body.lower()
-                if any(
-                    marker in body_lower
-                    for marker in (
-                        "000000",
-                        "123456",
-                        "xxxxxx",
-                        "abcdef",
-                        "placeholder",
-                        "example",
-                        "sample",
-                    )
-                ):
-                    continue
+            for pattern in (self._XOX_TOKEN_PATTERN, self._XAPP_TOKEN_PATTERN):
+                for match in pattern.finditer(line):
+                    full_token = match.group(1)
+                    prefix, _, body = full_token.partition("-")
+                    if is_placeholder_string(full_token):
+                        continue
+                    body_lower = body.lower()
+                    if any(
+                        marker in body_lower
+                        for marker in (
+                            "000000",
+                            "123456",
+                            "xxxxxx",
+                            "abcdef",
+                            "placeholder",
+                            "example",
+                            "sample",
+                        )
+                    ):
+                        continue
 
-                findings.append(
-                    self.create_finding(
-                        file_path=file.rel_path,
-                        line_number=line_num,
-                        evidence=f"{prefix}-[REDACTED_SLACK_TOKEN]",
-                        column=match.start(1),
-                        content=full_token,
+                    findings.append(
+                        self.create_finding(
+                            file_path=file.rel_path,
+                            line_number=line_num,
+                            evidence=f"{prefix}-[REDACTED_SLACK_TOKEN]",
+                            column=match.start(1),
+                            content=full_token,
+                        )
                     )
-                )
 
         return findings
 
