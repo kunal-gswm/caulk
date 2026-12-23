@@ -258,7 +258,11 @@ def _run_trufflehog(repo_dir: pathlib.Path) -> tuple[dict[str, Any], list[dict[s
 
 
 def _run_detect_secrets(repo_dir: pathlib.Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    rc, out, err, dur = _run_cmd(["detect-secrets", "scan", str(repo_dir)], timeout=600)
+    rc, out, err, dur = _run_cmd(
+        ["detect-secrets", "scan", "--all-files"],
+        cwd=repo_dir,
+        timeout=600,
+    )
     meta: dict[str, Any] = {"rc": rc, "runtime_s": dur, "error": None}
     findings: list[dict[str, Any]] = []
     if not out.strip():
@@ -366,7 +370,14 @@ def _run_semgrep(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[dict[st
 def _run_osv_scanner(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     out_file = out_dir / "osv.json"
     rc, out, err, dur = _run_cmd(
-        ["osv-scanner", "scan", "-r", str(repo_dir), "--format", "json", "--output", str(out_file)],
+        [
+            "osv-scanner",
+            "scan",
+            "--recursive",
+            "--format=json",
+            f"--output={out_file}",
+            str(repo_dir),
+        ],
         timeout=300,
     )
     meta: dict[str, Any] = {"rc": rc, "runtime_s": dur, "error": None}

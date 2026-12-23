@@ -32,10 +32,11 @@ jobs:
             pkg="${spec%%:*}"
             bin="${spec##*:}"
             python -m venv "/tmp/tool-venvs/$bin"
-            "/tmp/tool-venvs/$bin/bin/pip" install --no-cache-dir -q "$pkg"
-            ln -sf "/tmp/tool-venvs/$bin/bin/$bin" "$HOME/.local/bin/$bin"
+            "/tmp/tool-venvs/$bin/bin/pip" install --no-cache-dir -q setuptools "$pkg"
+            echo "/tmp/tool-venvs/$bin/bin" >> "$GITHUB_PATH"
           done
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          /tmp/tool-venvs/semgrep/bin/semgrep --version
 
       - name: Install pinned binary scanners
         run: |
@@ -171,10 +172,11 @@ jobs:
             pkg="${spec%%:*}"
             bin="${spec##*:}"
             python -m venv "/tmp/tool-venvs/$bin"
-            "/tmp/tool-venvs/$bin/bin/pip" install --no-cache-dir -q "$pkg"
-            ln -sf "/tmp/tool-venvs/$bin/bin/$bin" "$HOME/.local/bin/$bin"
+            "/tmp/tool-venvs/$bin/bin/pip" install --no-cache-dir -q setuptools "$pkg"
+            echo "/tmp/tool-venvs/$bin/bin" >> "$GITHUB_PATH"
           done
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          /tmp/tool-venvs/semgrep/bin/semgrep --version
 
       - name: Install pinned binary scanners
         run: |
