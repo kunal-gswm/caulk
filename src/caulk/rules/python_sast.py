@@ -763,6 +763,8 @@ class PythonASTSecurityAnalyzer:
         self._seen_code_calls: set[tuple[int, int]] = set()
         self._seen_deser_calls: set[tuple[int, int]] = set()
         self._sql_finding_by_key: dict[tuple[int, int], Finding] = {}
+        self._shell_finding_by_key: dict[tuple[int, int], Finding] = {}
+        self._deser_finding_by_key: dict[tuple[int, int], Finding] = {}
         self._param_vars: set[str] = set()
         self._param_sql_vars: set[str] = set()
         self._current_all_params: set[str] = set()
@@ -1771,12 +1773,66 @@ class PythonASTSecurityAnalyzer:
         if cmd_arg is None:
             return
 
-        if not is_expr_tainted(cmd_arg, tainted_vars, request_names, argv_names, module_aliases):
+        def _is_shlex_quote(expr: ast.AST) -> bool:
+            if not isinstance(expr, ast.Call):
+                return False
+            if isinstance(expr.func, ast.Attribute) and isinstance(expr.func.value, ast.Name):
+                mod = module_aliases.get(expr.func.value.id, expr.func.value.id)
+                return mod == "shlex" and expr.func.attr == "quote"
+            if isinstance(expr.func, ast.Name):
+                resolved = function_aliases.get(expr.func.id)
+                return resolved == ("shlex", "quote")
+            return False
+
+        def _references_unsanitized_param(expr: ast.AST) -> bool:
+            if _is_shlex_quote(expr):
+                return False
+            if isinstance(expr, ast.Name):
+                return expr.id in self._param_vars
+            if isinstance(expr, ast.JoinedStr):
+                return any(
+                    _references_unsanitized_param(v.value)
+                    for v in expr.values
+                    if isinstance(v, ast.FormattedValue)
+                )
+            if isinstance(expr, ast.BinOp) and isinstance(expr.op, (ast.Add, ast.Mod)):
+                return _references_unsanitized_param(expr.left) or _references_unsanitized_param(
+                    expr.right
+                )
+            if (
+                isinstance(expr, ast.Call)
+                and isinstance(expr.func, ast.Attribute)
+                and expr.func.attr == "format"
+            ):
+                return any(_references_unsanitized_param(a) for a in expr.args) or any(
+                    _references_unsanitized_param(kw.value) for kw in expr.keywords
+                )
+            if isinstance(expr, (ast.Tuple, ast.List, ast.Set)):
+                return any(_references_unsanitized_param(e) for e in expr.elts)
+            if isinstance(expr, ast.Dict):
+                return any(v is not None and _references_unsanitized_param(v) for v in expr.values)
+            return False
+
+        is_tainted = is_expr_tainted(
+            cmd_arg, tainted_vars, request_names, argv_names, module_aliases
+        )
+        is_param_only = not is_tainted and _references_unsanitized_param(cmd_arg)
+        if not (is_tainted or is_param_only):
+            return
+        if _is_shlex_quote(cmd_arg):
             return
 
         col_offset = getattr(call, "col_offset", 0)
         call_key = (call.lineno, col_offset)
-        if call_key in self._seen_shell_calls:
+        existing = self._shell_finding_by_key.get(call_key)
+        if existing is not None:
+            if is_tainted and existing.severity == Severity.MEDIUM:
+                idx = self.shell_findings.index(existing)
+                upgraded = dataclasses.replace(
+                    existing, severity=Severity.HIGH, confidence=Confidence.HIGH
+                )
+                self.shell_findings[idx] = upgraded
+                self._shell_finding_by_key[call_key] = upgraded
             return
         self._seen_shell_calls.add(call_key)
 
@@ -1793,8 +1849,8 @@ class PythonASTSecurityAnalyzer:
             description=(
                 "Unsanitized dynamic value passed to shell execution function (e.g. os.system, subprocess with shell=True)."
             ),
-            severity=Severity.HIGH,
-            confidence=Confidence.HIGH,
+            severity=Severity.HIGH if is_tainted else Severity.MEDIUM,
+            confidence=Confidence.HIGH if is_tainted else Confidence.MEDIUM,
             category=FindingCategory.SAST,
             file_path=self.file.rel_path,
             line_number=call.lineno,
@@ -1814,6 +1870,7 @@ class PythonASTSecurityAnalyzer:
             column=col_offset,
             content=self._normalized_content(call),
         )
+        self._shell_finding_by_key[call_key] = finding
         self.shell_findings.append(finding)
 
     def _evaluate_code_sink(
@@ -1953,6 +2010,7 @@ class PythonASTSecurityAnalyzer:
 
         is_unsafe_yaml = False
         is_tainted_pickle = False
+        is_nontainted_pickle = False
 
         if target_mod == "yaml" and target_func == "load":
             safe_loaders = {"SafeLoader", "CSafeLoader", "BaseLoader"}
@@ -1987,19 +2045,36 @@ class PythonASTSecurityAnalyzer:
             "loads",
         ):
             data_arg = call.args[0] if call.args else None
-            if data_arg is not None and is_expr_tainted(
-                data_arg, tainted_vars, request_names, argv_names, module_aliases
-            ):
-                is_tainted_pickle = True
+            if data_arg is not None:
+                is_const = isinstance(data_arg, ast.Constant) or (
+                    isinstance(data_arg, ast.Call)
+                    and isinstance(data_arg.func, ast.Name)
+                    and data_arg.func.id == "bytes"
+                    and all(isinstance(a, ast.Constant) for a in data_arg.args)
+                )
+                if is_expr_tainted(
+                    data_arg, tainted_vars, request_names, argv_names, module_aliases
+                ):
+                    is_tainted_pickle = True
+                elif not is_const:
+                    is_nontainted_pickle = True
         else:
             return
 
-        if not (is_unsafe_yaml or is_tainted_pickle):
+        if not (is_unsafe_yaml or is_tainted_pickle or is_nontainted_pickle):
             return
 
         col_offset = getattr(call, "col_offset", 0)
         call_key = (call.lineno, col_offset)
-        if call_key in self._seen_deser_calls:
+        existing_deser = self._deser_finding_by_key.get(call_key)
+        if existing_deser is not None:
+            if (is_unsafe_yaml or is_tainted_pickle) and existing_deser.severity == Severity.MEDIUM:
+                idx = self.deser_findings.index(existing_deser)
+                upgraded_deser = dataclasses.replace(
+                    existing_deser, severity=Severity.HIGH, confidence=Confidence.HIGH
+                )
+                self.deser_findings[idx] = upgraded_deser
+                self._deser_finding_by_key[call_key] = upgraded_deser
             return
         self._seen_deser_calls.add(call_key)
 
@@ -2010,36 +2085,38 @@ class PythonASTSecurityAnalyzer:
             line_number=call.lineno,
             identity_hint=f"col:{col_offset}",
         )
-        self.deser_findings.append(
-            Finding(
-                rule_id="SAST004",
-                title="Unsafe Deserialization",
-                description=(
-                    "Unsafe deserialization call (pickle/marshal on untrusted input or yaml.load without SafeLoader)."
-                ),
-                severity=Severity.HIGH,
-                confidence=Confidence.HIGH,
-                category=FindingCategory.SAST,
-                file_path=self.file.rel_path,
-                line_number=call.lineno,
-                evidence=evidence,
-                impact=(
-                    "Deserializing untrusted payloads with pickle, marshal, or unsafe YAML loaders "
-                    "allows attackers to trigger arbitrary code execution."
-                ),
-                remediation=(
-                    "Use JSON (json.loads) for untrusted data, or yaml.safe_load() / Loader=yaml.SafeLoader for YAML."
-                ),
-                references=[
-                    "https://cwe.mitre.org/data/definitions/502.html",
-                    "https://pyyaml.org/wiki/PyYAMLDocumentation",
-                ],
-                fingerprint=fp,
-                detected_by="caulk-engine",
-                column=col_offset,
-                content=self._normalized_content(call),
-            )
+        deser_sev = Severity.HIGH if (is_unsafe_yaml or is_tainted_pickle) else Severity.MEDIUM
+        deser_conf = Confidence.HIGH if (is_unsafe_yaml or is_tainted_pickle) else Confidence.MEDIUM
+        deser_finding = Finding(
+            rule_id="SAST004",
+            title="Unsafe Deserialization",
+            description=(
+                "Unsafe deserialization call (pickle/marshal on untrusted input or yaml.load without SafeLoader)."
+            ),
+            severity=deser_sev,
+            confidence=deser_conf,
+            category=FindingCategory.SAST,
+            file_path=self.file.rel_path,
+            line_number=call.lineno,
+            evidence=evidence,
+            impact=(
+                "Deserializing untrusted payloads with pickle, marshal, or unsafe YAML loaders "
+                "allows attackers to trigger arbitrary code execution."
+            ),
+            remediation=(
+                "Use JSON (json.loads) for untrusted data, or yaml.safe_load() / Loader=yaml.SafeLoader for YAML."
+            ),
+            references=[
+                "https://cwe.mitre.org/data/definitions/502.html",
+                "https://pyyaml.org/wiki/PyYAMLDocumentation",
+            ],
+            fingerprint=fp,
+            detected_by="caulk-engine",
+            column=col_offset,
+            content=self._normalized_content(call),
         )
+        self._deser_finding_by_key[call_key] = deser_finding
+        self.deser_findings.append(deser_finding)
 
     def _normalized_content(self, call: ast.Call) -> str:
         """Return untruncated whitespace-normalized AST expression for baseline fingerprinting."""
