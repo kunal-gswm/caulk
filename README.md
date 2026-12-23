@@ -2,7 +2,7 @@
 
 **Deterministic, local-first security checker for source code, Git history, web endpoints, and server logs.**
 
-**Current release:** `v0.8.0` · [Repository](https://github.com/kunal-gswm/caulk) · [Releases](https://github.com/kunal-gswm/caulk/releases) · [PyPI](https://pypi.org/project/caulk-security/) · [Changelog](CHANGELOG.md)
+**Current release:** `v0.8.1` · [Repository](https://github.com/kunal-gswm/caulk) · [Releases](https://github.com/kunal-gswm/caulk/releases) · [PyPI](https://pypi.org/project/caulk-security/) · [Changelog](CHANGELOG.md)
 
 [![CI](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml/badge.svg)](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/caulk-security.svg)](https://pypi.org/project/caulk-security/)
@@ -43,7 +43,7 @@ Caulk combines six focused inspection capabilities in a single CLI (`caulk-secur
 | **Git History Scanner** | `caulk-security history scan <PATH>` | `SEC001`–`SEC009` | Commit attribution, deleted/replaced secret recovery, blob caching, shallow-clone fail-closed guard |
 | **Web Security Inspector** | `caulk-security web scan <URL>` | `WEB001`–`WEB022` | HTTPS/TLS cert & protocol checks, redirect chains, 7 security headers, cookies, mixed content, CORS, exposed files, `security.txt`, `robots.txt`, `.js.map` |
 | **Offline Log Analyzer** | `caulk-security logs analyze <FILE>` | `LOG001`–`LOG007` | Nginx & Apache access/error log parsing, traversal/SQLi probe indicators, unusual methods, scanner UAs, 4xx/5xx & auth-failure spikes |
-| **Reporting & CI** | `--format text\|json\|sarif` | — | Rich terminal cards, deterministic JSON, SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.8.0`), pre-commit hook |
+| **Reporting & CI** | `--format text\|json\|sarif` | — | Rich terminal cards, deterministic JSON, SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.8.1`), pre-commit hook |
 
 *\* `DEP003` is emitted only when `--check-vulns` (or `enable_advisories = true`) is explicitly enabled.*
 
@@ -154,7 +154,7 @@ Add Caulk to `.pre-commit-config.yaml` (hook defined in [.pre-commit-hooks.yaml]
 ```yaml
 repos:
   - repo: https://github.com/kunal-gswm/caulk
-    rev: v0.8.0
+    rev: v0.8.1
     hooks:
       - id: caulk-scan
 ```
@@ -213,7 +213,7 @@ caulk-security scan . --baseline path/to/baseline.json
 
 ## 8. GitHub Action
 
-> **Version Notice:** Use `v0.8.0` or later. Earlier releases (`v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.5.0`) lack the PR trust-model fixes (PR-head `.caulk.toml` bypass prevention, base-branch config handling, and `--no-ext-diff` PR-suppression checks landed in `v0.6.0`; base-branch `.caulk-baseline.json` handling landed in `v0.7.0` — see [CHANGELOG.md](CHANGELOG.md)).
+> **Version Notice:** Use `v0.8.1` or later. Earlier releases (`v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.5.0`) lack the PR trust-model fixes (PR-head `.caulk.toml` bypass prevention, base-branch config handling, and `--no-ext-diff` PR-suppression checks landed in `v0.6.0`; base-branch `.caulk-baseline.json` handling landed in `v0.7.0` — see [CHANGELOG.md](CHANGELOG.md)).
 
 The first run on an existing repository will probably be red. Adopt Caulk in four steps:
 1. Run `caulk-security scan .` locally (or in CI) and review the initial `HIGH`/`CRITICAL` findings once.
@@ -244,8 +244,8 @@ jobs:
           fetch-depth: 0
 
       - name: Run Caulk Security Checker
-        # Recommended for security-sensitive repos (pin to v0.8.0 commit SHA); readable alternative: kunal-gswm/caulk@v0.8.0
-        uses: kunal-gswm/caulk@8a55d9e21e2dbf6229d86a8ec381a98c9e27d9e6 # v0.8.0
+        # Recommended for security-sensitive repos (pin to release commit SHA); readable alternative: kunal-gswm/caulk@v0.8.1
+        uses: kunal-gswm/caulk@v0.8.1
         with:
           path: .
           severity-threshold: HIGH
@@ -285,7 +285,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/threat-model.md](docs
 
 ## 10. Testing & Verification
 
-The repository test suite currently includes **413 tests** across Ubuntu and Windows on Python `3.11`, `3.12`, `3.13`, and `3.14`:
+The repository test suite currently includes **418 tests** across Ubuntu and Windows on Python `3.11`, `3.12`, `3.13`, and `3.14`:
 
 ```bash
 uv run pytest --cov=caulk --cov-report=term-missing

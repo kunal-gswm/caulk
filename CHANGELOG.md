@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [0.8.1] - 2026-12-23
 
 *Evaluation note: Multi-seed Round 2 secret recall (`998/1,000`) and untuned synthetic SAST (`18/20` TP, `0/10` FP) were measured on this branch; the `SEC005` Slack token and SAST changes are **not independently evaluated** on unseen real-world positives.*
 

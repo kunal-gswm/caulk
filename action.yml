@@ -59,7 +59,7 @@ runs:
       run: |
         VERSION="$(echo "${INPUT_PYTHON_VERSION}" | tr -d '[:space:]')"
         if [[ ! "${VERSION}" =~ ^3\.(11|12|13|14)(\..*)?$ ]]; then
-          echo "::error::Unsupported or invalid python-version '${INPUT_PYTHON_VERSION}'. Caulk v0.8.0 is tested and supported exclusively on Python 3.11, 3.12, 3.13, and 3.14." >&2
+          echo "::error::Unsupported or invalid python-version '${INPUT_PYTHON_VERSION}'. Caulk v0.8.1 is tested and supported exclusively on Python 3.11, 3.12, 3.13, and 3.14." >&2
           exit 1
         fi
 

@@ -6,7 +6,7 @@
       "tool": {
         "driver": {
           "name": "Caulk",
-          "semanticVersion": "0.8.0",
+          "semanticVersion": "0.8.1",
           "informationUri": "https://github.com/kunal-gswm/caulk",
           "rules": [
             {
