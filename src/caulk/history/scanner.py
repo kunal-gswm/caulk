@@ -1,6 +1,6 @@
 """Deterministic Git history scanner for credential exposure detection.
 
-Traverses reachable commit history, evaluates secret detection rules (SEC001-SEC008)
+Traverses reachable commit history, evaluates secret detection rules (SEC001-SEC009)
 against added or modified blobs, deduplicates findings across commits using parent
 blob comparisons, and produces structured historical findings with 5-point remediation.
 """
@@ -507,7 +507,7 @@ class GitHistoryScanner:
 
         checks_not_performed = [
             "External advisory lookup skipped in Git history mode.",
-            "Non-secret rules skipped in Git history mode (SEC001-SEC008 active).",
+            "Non-secret rules skipped in Git history mode (SEC001-SEC009 active).",
             "Unreachable Git objects and un-fetched remote refs were not inspected.",
         ]
 
