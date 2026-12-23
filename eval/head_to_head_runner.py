@@ -13,7 +13,6 @@ import json
 import pathlib
 import random
 import secrets
-import shutil
 import string
 import subprocess
 import tempfile
@@ -95,7 +94,9 @@ def _map_caulk_category(rule_id: str, cat: str) -> str:
     return cat or "other"
 
 
-def _run_caulk_offline(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _run_caulk_offline(
+    repo_dir: pathlib.Path, out_dir: pathlib.Path
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     out_file = out_dir / "caulk_offline.json"
     rc, _, err, dur = _run_cmd(
         [
@@ -139,7 +140,9 @@ def _run_caulk_offline(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[d
     return meta, findings
 
 
-def _run_caulk_deps(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _run_caulk_deps(
+    repo_dir: pathlib.Path, out_dir: pathlib.Path
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     out_file = out_dir / "caulk_deps.json"
     rc, _, err, dur = _run_cmd(
         [
@@ -182,7 +185,9 @@ def _run_caulk_deps(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[dict
     return meta, findings
 
 
-def _run_gitleaks(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _run_gitleaks(
+    repo_dir: pathlib.Path, out_dir: pathlib.Path
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     out_file = out_dir / "gitleaks.json"
     rc, _, err, dur = _run_cmd(
         [
@@ -292,7 +297,9 @@ def _run_detect_secrets(repo_dir: pathlib.Path) -> tuple[dict[str, Any], list[di
     return meta, findings
 
 
-def _run_bandit(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _run_bandit(
+    repo_dir: pathlib.Path, out_dir: pathlib.Path
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     out_file = out_dir / "bandit.json"
     rc, _, err, dur = _run_cmd(
         ["bandit", "-r", str(repo_dir), "-f", "json", "-q", "-o", str(out_file)],
@@ -322,7 +329,9 @@ def _run_bandit(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[dict[str
     return meta, findings
 
 
-def _run_semgrep(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _run_semgrep(
+    repo_dir: pathlib.Path, out_dir: pathlib.Path
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     out_file = out_dir / "semgrep.json"
     rc, _, err, dur = _run_cmd(
         [
@@ -367,7 +376,9 @@ def _run_semgrep(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[dict[st
     return meta, findings
 
 
-def _run_osv_scanner(repo_dir: pathlib.Path, out_dir: pathlib.Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _run_osv_scanner(
+    repo_dir: pathlib.Path, out_dir: pathlib.Path
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     out_file = out_dir / "osv.json"
     rc, out, err, dur = _run_cmd(
         [
@@ -500,11 +511,19 @@ def scan_real_repo(repo: str, sha: str, stack: str, out_path: pathlib.Path) -> N
         out_dir.mkdir()
 
         _run_cmd(["git", "init"], cwd=repo_dir, timeout=60)
-        _run_cmd(["git", "remote", "add", "origin", f"https://github.com/{repo}.git"], cwd=repo_dir, timeout=60)
-        rc_f, _, err_f, _ = _run_cmd(["git", "fetch", "--depth", "1", "origin", sha], cwd=repo_dir, timeout=300)
+        _run_cmd(
+            ["git", "remote", "add", "origin", f"https://github.com/{repo}.git"],
+            cwd=repo_dir,
+            timeout=60,
+        )
+        rc_f, _, err_f, _ = _run_cmd(
+            ["git", "fetch", "--depth", "1", "origin", sha], cwd=repo_dir, timeout=300
+        )
         if rc_f != 0:
             out_path.write_text(
-                json.dumps({"repo": repo, "sha": sha, "stack": stack, "clone_error": err_f[:300]}, indent=2),
+                json.dumps(
+                    {"repo": repo, "sha": sha, "stack": stack, "clone_error": err_f[:300]}, indent=2
+                ),
                 encoding="utf-8",
             )
             return
@@ -551,7 +570,9 @@ def _rand_str(rng: secrets.SystemRandom, n: int) -> str:
     return "".join(rng.choice(alphabet) for _ in range(n))
 
 
-def _plant_round1_secrets(root: pathlib.Path, val_rng: secrets.SystemRandom) -> list[tuple[str, str]]:
+def _plant_round1_secrets(
+    root: pathlib.Path, val_rng: secrets.SystemRandom
+) -> list[tuple[str, str]]:
     """Plant synthetic Round 1 secret corpus (no real secrets)."""
     planted: list[tuple[str, str]] = []
     (root / "src").mkdir(parents=True, exist_ok=True)
@@ -564,7 +585,14 @@ def _plant_round1_secrets(root: pathlib.Path, val_rng: secrets.SystemRandom) -> 
     pem_body = _rand_str(val_rng, 64)
     db_pw = _rand_str(val_rng, 16) + "9!"
     api_key = "sk_live_" + _rand_str(val_rng, 24)
-    slack_tok = "xoxb-" + _rand_str(val_rng, 12) + "-" + _rand_str(val_rng, 12) + "-" + _rand_str(val_rng, 24)
+    slack_tok = (
+        "xoxb-"
+        + _rand_str(val_rng, 12)
+        + "-"
+        + _rand_str(val_rng, 12)
+        + "-"
+        + _rand_str(val_rng, 24)
+    )
 
     cases = [
         ("aws_key", "src/aws_cfg.py", f'AWS_ACCESS_KEY_ID = "AKIA{aws_suffix}"\n'),
@@ -579,10 +607,18 @@ def _plant_round1_secrets(root: pathlib.Path, val_rng: secrets.SystemRandom) -> 
             "src/db.py",
             f'DATABASE_URL = "postgres://svc_user:{db_pw}@db.internal.example:5432/prod"\n',
         ),
-        ("annotated_settings", "src/settings.py", f'class Settings:\n    API_KEY: str = "{api_key}"\n'),
+        (
+            "annotated_settings",
+            "src/settings.py",
+            f'class Settings:\n    API_KEY: str = "{api_key}"\n',
+        ),
         ("slack_token", "src/notify.py", f'SLACK_TOKEN = "{slack_tok}"\n'),
         ("ci_workflow_secret", ".github/workflows/ci.yml", f'env:\n  DEPLOY_TOKEN: "{gh_tok}"\n'),
-        ("docs_db_url", "docs/README.md", f"Connect: `postgres://app:{db_pw}@db.example.org/app`\n"),
+        (
+            "docs_db_url",
+            "docs/README.md",
+            f"Connect: `postgres://app:{db_pw}@db.example.org/app`\n",
+        ),
         ("test_secret", "tests/test_auth.py", f'TEST_KEY = "AKIA{aws_suffix}"\n'),
     ]
     for kind, rel, content in cases:
@@ -654,7 +690,8 @@ def _plant_sast_cases(root: pathlib.Path) -> list[tuple[str, str]]:
 
 
 def run_synthetic_recall(out_path: pathlib.Path) -> None:
-    from eval.recall_round2_generator import REPOS as R2_REPOS, build_planted_cases
+    from eval.recall_round2_generator import REPOS as R2_REPOS
+    from eval.recall_round2_generator import build_planted_cases
 
     val_rng = secrets.SystemRandom()
     loc_rng = random.Random(2026)
@@ -678,11 +715,11 @@ def run_synthetic_recall(out_path: pathlib.Path) -> None:
             for kind, rel, _ in planted:
                 r2_planted.append((kind, f"{slug}/{rel}"))
             for tname, fn in [
-                ("caulk", lambda: _run_caulk_offline(rdir, out_dir)),
-                ("gitleaks", lambda: _run_gitleaks(rdir, out_dir)),
-                ("trufflehog", lambda: _run_trufflehog(rdir)),
-                ("detect-secrets", lambda: _run_detect_secrets(rdir)),
-                ("semgrep", lambda: _run_semgrep(rdir, out_dir)),
+                ("caulk", lambda d=rdir: _run_caulk_offline(d, out_dir)),
+                ("gitleaks", lambda d=rdir: _run_gitleaks(d, out_dir)),
+                ("trufflehog", lambda d=rdir: _run_trufflehog(d)),
+                ("detect-secrets", lambda d=rdir: _run_detect_secrets(d)),
+                ("semgrep", lambda d=rdir: _run_semgrep(d, out_dir)),
             ]:
                 _, flist = fn()
                 for f in flist:
