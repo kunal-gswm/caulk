@@ -53,6 +53,7 @@ class ScanContext:
     _sast_ext_cache: dict[Path, tuple[list[Finding], list[Finding]]] = field(
         default_factory=OrderedDict
     )
+    in_memory_texts: dict[Path, str] = field(default_factory=dict)
     is_history_scan: bool = False
     _repo_git_env_state: tuple[bool, set[str], set[str]] | None = None
     diagnostics: list[str] = field(default_factory=list)
@@ -73,6 +74,10 @@ class ScanContext:
 
     def read_text(self, file: DiscoveredFile) -> str:
         """Safely read text content of a discovered file with caching."""
+        if file.path in self.in_memory_texts:
+            text = self.in_memory_texts[file.path]
+            _lru_set(self._file_cache, file.path, text, self.max_cache_entries)
+            return text
         if file.path in self._file_cache:
             return self._file_cache[file.path]
 

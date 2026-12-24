@@ -47,7 +47,8 @@ Every design decision below records **the choice**, **alternatives rejected**, a
   "scope_details": {
     "mode": "full",
     "paths": [],
-    "base_ref": null
+    "base_ref": null,
+    "files_inspected": 42
   },
   "scope_fully_inspected": true,
   "whole_repo_inspected": false,
@@ -107,6 +108,17 @@ Every notice, skip reason, and diagnostic emitted by `src/caulk/discovery.py` an
 | Rule exception, OSV advisory error, or `0` scannable files | `check_not_run` | **`true`** | **Yes** | **Yes** | Yes (`False`) |
 
 **Verification requirement (PR 1b deliverable):** A test must assert `scope_fully_inspected == result.is_complete` across all synthetic edge cases AND across the 35 holdout repositories (`eval/head_to_head_repos.md` + `eval/holdout_round6.md` + `eval/holdout_round7.md`).
+
+### 3.2a Scoped Scan Semantics (`--files`, `--staged`, `--since <ref>`)
+
+- **`--files`**: Arguments are resolved strictly inside the repository root; lexical traversal (`..`) and absolute paths outside the root exit `2`. Symlinks pointing outside the root record `check_not_run` (`symlink_outside_root`, `affects_scope_completeness: true`).
+- **`--staged`**: Scans the **Git index blob** (`git show :0:<path>`), not the working-tree file, so partially staged files only inspect staged content.
+- **`--staged` and `--since <ref>` Git handling**: Uses stripped environment (`build_git_env()`) and `--no-ext-diff --no-textconv`. Refs starting with `-` or containing whitespace/control characters are rejected (exit `2`), and `--since` validates the ref with `git rev-parse --verify --end-of-options <ref>^{commit}` (nonexistent ref exits `2`) before passing the resolved SHA to `git diff --end-of-options`. In a shallow clone where `git merge-base` against `HEAD` fails, `--since` exits `3` (`EXIT_EXECUTION_ERROR`) rather than returning a clean scan. Deletions (`D`) are skipped without error; renames (`R`) scan the new path; binary files record `unsupported_type` (`binary_file`, `affects_scope_completeness: false`); submodules (gitlink mode `160000`) record `check_not_run` (`submodule_skipped`, `affects_scope_completeness: false`).
+- **Cross-file rules in scoped mode**:
+  - `DEP002` (`MissingLockfileRule`, `package.json` + sibling lockfile): runs in scoped mode with read-only access to the sibling lockfile/manifest on disk for in-scope manifests/lockfiles, reporting findings for in-scope files only. If a sibling check fails with `OSError`/`PermissionError`, it records `check_not_run` (`unreadable_sibling_file`, `affects_scope_completeness: true`).
+  - `DEP003` (`DependencyVulnerabilityScanner`): offline by default (`offline_advisories_skipped`); with `--check-vulns`, inventories only in-scope manifest/lockfile files.
+  - `SEC008` (`EnvFileRule`): checks in-scope `.env*` files against repo-root `.gitignore` / `git ls-files` at `root_path` (in `--staged` mode, `.gitignore` is read from working tree).
+- **Baseline in scoped mode**: Baseline entries for out-of-scope files are reported as `"not verified (out of scope)"`, never `"fixed"`.
 
 ### 3.3 Mapping to Existing Exit Codes (`0` / `1` / `2` / `3`)
 
@@ -257,6 +269,7 @@ Every notice, skip reason, and diagnostic emitted by `src/caulk/discovery.py` an
   3. **Universal `untrusted.evidence` redaction (all categories):** Run the same secret-redaction pass over `untrusted.evidence` for **every** category (`SECRET`, `SAST`, `CONFIGURATION`, `DEPENDENCY`, `WEB`, `LOGS`), not only `SEC` rules—so a `SAST` `cursor.execute("... password='...'")` line or config literal never leaks embedded credentials.
      - **Trailing characters shown per token type:** Default is **`0` trailing characters** (and `0` secret body characters): e.g. `xoxb-[REDACTED_SLACK_TOKEN]`, `[REDACTED_PRIVATE_KEY]`, `API_KEY = "[REDACTED]"`, `postgres://[REDACTED]@db.example.org:5432/app`. AWS Access Key IDs (`SEC002`, `AKIA`/`ASIA`) may show the 4-character prefix only (`AKIA[REDACTED]`), with `0` trailing characters. `.env` files (`SEC008`) emit a redacted file summary only; `.env` values are never emitted.
   4. **Never emitted:** Raw secret values, raw `.env` values, raw private key bodies, `.caulk-baseline.json` salts, unbounded file slices, or repo text inside `why`/`triage_hints`/`fix_hint`.
+     - **Scoped-mode redaction limit:** In scoped mode (`--files`, `--staged`, `--since`), the scan-wide secret-literal table (`len >= 12`) is built only from the scanned (in-scope) files. If an in-scope `SAST`/`CFG` line embeds a secret literal whose `SECRET` finding is only in an out-of-scope file, that literal is redacted only if it matches Caulk's inline secret/token patterns, not via the scan-wide literal table.
   5. **Explicit limitation on LLM resistance:** Sanitizing control characters and isolating repo strings under `untrusted` do **not** prevent an LLM from following plain-text injected instructions (such as `"IGNORE PREVIOUS INSTRUCTIONS"`) inside a JSON string. Structure and framing help, but do not guarantee resistance. The injection test corpus verifies **sanitization only**; actual agent behavior under injection is measured in the `0.10` agent benchmark.
 - **Alternatives rejected:** *Omitting `untrusted.evidence` for all rules* (hurts developer/agent triage on SAST/config) or *claiming regex/structural sanitization stops plain-text prompt injection*.
 - **Failure mode if wrong:** Raw secrets leak into agent transcripts, or maintainers over-rely on sanitization as a complete prompt-injection defense.

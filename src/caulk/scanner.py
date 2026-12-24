@@ -12,13 +12,13 @@ import io
 import re
 import time
 import tokenize
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from caulk import __version__
 from caulk.baseline import BaselineFile, apply_baseline
 from caulk.config import DEFAULT_EXCLUDED_PATTERNS, CaulkConfig
-from caulk.discovery import discover_project
+from caulk.discovery import discover_git_scoped, discover_project, discover_scoped_files
 from caulk.git_exec import run_git
 from caulk.models import (
     Confidence,
@@ -456,15 +456,46 @@ class CaulkScanner:
         self.no_inline_suppressions = no_inline_suppressions
         self.baseline = baseline
 
-    def scan(self, target_path: Path | str) -> ScanResult:
-        """Execute a full deterministic scan on the target path."""
+    def scan(
+        self,
+        target_path: Path | str,
+        *,
+        scope_mode: str = "full",
+        scope_paths: Sequence[str] | None = None,
+        scope_base_ref: str | None = None,
+    ) -> ScanResult:
+        """Execute a deterministic scan on the target path (full or scoped)."""
         start_time = time.perf_counter()
         errors: list[str] = []
         checks_not_performed: list[str] = []
         not_checked_records: list[dict[str, object]] = []
+        is_scoped = scope_mode != "full"
+        in_memory_texts: dict[Path, str] = {}
+        effective_scope_paths: list[str] = []
 
         # 1. Discover project files and ecosystems
-        inventory = discover_project(target_path, config=self.config)
+        if scope_mode == "full":
+            inventory = discover_project(target_path, config=self.config)
+        elif scope_mode == "files":
+            req_paths = list(scope_paths or ())
+            inventory = discover_scoped_files(target_path, req_paths, config=self.config)
+            effective_scope_paths = sorted(
+                {normalize_repo_path(f.rel_path) for f in inventory.files}
+                | {normalize_repo_path(s.rel_path) for s in inventory.skipped}
+            )
+        elif scope_mode in ("staged", "since"):
+            inventory, raw_bytes_map, effective_scope_paths = discover_git_scoped(
+                target_path,
+                mode=scope_mode,
+                base_ref=scope_base_ref,
+                config=self.config,
+            )
+            for p, raw_b in raw_bytes_map.items():
+                if raw_b.startswith(b"\xef\xbb\xbf"):
+                    raw_b = raw_b[3:]
+                in_memory_texts[p] = raw_b.decode("utf-8", errors="replace")
+        else:
+            raise ValueError(f"Unsupported scope_mode: {scope_mode}")
 
         default_excludes_set = set(DEFAULT_EXCLUDED_PATTERNS)
         user_excludes = [p for p in self.config.exclude_patterns if p not in default_excludes_set]
@@ -539,6 +570,18 @@ class CaulkScanner:
                         "path": norm_rel,
                     }
                 )
+            elif skip.reason == "submodule_skipped":
+                checks_not_performed.append(
+                    f"Skipped git submodule {skip.rel_path}: submodule_skipped"
+                )
+                not_checked_records.append(
+                    {
+                        "category": "check_not_run",
+                        "reason": "submodule_skipped",
+                        "affects_scope_completeness": False,
+                        "path": norm_rel,
+                    }
+                )
             elif skip.reason.startswith(incomplete_prefixes):
                 if skip.reason.startswith("file_too_large_") and (
                     _is_oversized_notice_path(norm_rel)
@@ -589,7 +632,11 @@ class CaulkScanner:
             )
 
         # 2. Prepare scan context
-        context = ScanContext(inventory=inventory, config=self.config)
+        context = ScanContext(
+            inventory=inventory,
+            config=self.config,
+            in_memory_texts=in_memory_texts,
+        )
 
         # 3. Filter applicable rules
         active_rules = registry.filter_rules(
@@ -681,6 +728,21 @@ class CaulkScanner:
 
         # 6. Aggregate per-file diagnostics recorded by ScanContext
         for diag in context.diagnostics:
+            if diag.startswith(
+                ("Sibling lockfile unreadable for ", "Sibling manifest unreadable for ")
+            ):
+                sib_rel = diag.split(" for ", 1)[1].split(": ", 1)[0]
+                if diag not in errors:
+                    errors.append(diag)
+                not_checked_records.append(
+                    {
+                        "category": "check_not_run",
+                        "reason": "unreadable_sibling_file",
+                        "affects_scope_completeness": True,
+                        "path": normalize_repo_path(sib_rel),
+                    }
+                )
+                continue
             if diag.startswith("Skipped Jinja-templated Python file "):
                 j_rel = diag[len("Skipped Jinja-templated Python file ") :].split(": ", 1)[0]
                 if diag not in checks_not_performed:
@@ -760,7 +822,7 @@ class CaulkScanner:
         }
         context.clear_caches()
 
-        if len(inventory.files) == 0:
+        if not is_scoped and len(inventory.files) == 0:
             errors.append(
                 "No files were scanned (all files excluded or target directory has no scannable files)."
             )
@@ -843,7 +905,11 @@ class CaulkScanner:
                     "severity": entry.severity.value,
                 }
                 entry_norm = normalize_repo_path(entry.path)
-                if not is_complete and (
+                if is_scoped and entry_norm not in scanned_paths:
+                    baseline_unverified.append(
+                        {**entry_dict, "status": "not verified (out of scope)"}
+                    )
+                elif not is_complete and (
                     has_global_error
                     or entry_norm in unverified_paths
                     or entry_norm not in scanned_paths
@@ -903,4 +969,8 @@ class CaulkScanner:
             not_checked_records=not_checked_records,
             _precomputed_source_texts=precomputed_source_texts,
             _precomputed_py_asts=precomputed_py_asts,
+            _scope_mode=scope_mode,
+            _scope_paths=effective_scope_paths,
+            _scope_base_ref=scope_base_ref,
+            _files_inspected=len(inventory.files),
         )
