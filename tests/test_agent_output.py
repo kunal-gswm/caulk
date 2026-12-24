@@ -355,3 +355,93 @@ def test_agent_worst_case_5000_findings_linear(tmp_path: Path) -> None:
     elapsed2 = time.perf_counter() - t1
     assert len(out2["findings"]) == 5000
     assert elapsed2 < 5.0
+
+
+def test_agent_redaction_zero_trailing_chars_across_secret_rules(tmp_path: Path) -> None:
+    aws_val = "AKIA" + "1234567890ABCDEF"
+    slack_val = "xoxb-" + "1111111111-2222222222-AAAAAAAAAAAAAAAAAAAAAAAA"
+    findings = [
+        Finding(
+            rule_id="SEC001",
+            title="Private Key",
+            description="PEM",
+            severity=Severity.CRITICAL,
+            confidence=Confidence.CONFIRMED,
+            category=FindingCategory.SECRET,
+            file_path="src/k.pem",
+            line_number=1,
+            evidence="-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA",
+            impact="i",
+            remediation="r",
+        ),
+        Finding(
+            rule_id="SEC002",
+            title="AWS",
+            description="AWS",
+            severity=Severity.CRITICAL,
+            confidence=Confidence.HIGH,
+            category=FindingCategory.SECRET,
+            file_path="src/a.py",
+            line_number=1,
+            evidence="AWS Key detected: AKIA************CDEF",
+            impact="i",
+            remediation="r",
+            content=aws_val,
+        ),
+        Finding(
+            rule_id="SEC005",
+            title="Slack",
+            description="Slack",
+            severity=Severity.CRITICAL,
+            confidence=Confidence.HIGH,
+            category=FindingCategory.SECRET,
+            file_path="src/s.py",
+            line_number=1,
+            evidence=slack_val,
+            impact="i",
+            remediation="r",
+            content=slack_val,
+        ),
+        Finding(
+            rule_id="SEC006",
+            title="DB URL",
+            description="DB",
+            severity=Severity.MEDIUM,
+            confidence=Confidence.MEDIUM,
+            category=FindingCategory.SECRET,
+            file_path="src/db.py",
+            line_number=1,
+            evidence="postgres://myadmin:SuperSecretPass99@db.internal:5432/prod",
+            impact="i",
+            remediation="r",
+            content="postgres://myadmin:SuperSecretPass99@db.internal:5432/prod",
+        ),
+        Finding(
+            rule_id="SEC007",
+            title="Hardcoded",
+            description="Hardcoded",
+            severity=Severity.MEDIUM,
+            confidence=Confidence.MEDIUM,
+            category=FindingCategory.SECRET,
+            file_path="src/cfg.py",
+            line_number=1,
+            evidence='signing_secret = "zQ9mKp2xL7vN4wR8tY3b"',
+            impact="i",
+            remediation="r",
+            content='signing_secret = "zQ9mKp2xL7vN4wR8tY3b"',
+        ),
+    ]
+    res = ScanResult(
+        caulk_version="0.8.1",
+        target_path=str(tmp_path),
+        findings=findings,
+        summary=ScanSummary(files_scanned=5, total_findings=5),
+    )
+    out = generate_agent_report(res, root_path=tmp_path, include_low=True)
+    assert "MIIEowIB" not in out
+    assert "CDEF" not in out
+    assert "AKIA[REDACTED]" in out
+    assert "AAAAAAAA" not in out
+    assert "SuperSecretPass99" not in out
+    assert "myadmin" not in out
+    assert "zQ9mKp2xL7vN4wR8tY3b" not in out

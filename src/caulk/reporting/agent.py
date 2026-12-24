@@ -35,7 +35,10 @@ _ANSI_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _BIDI_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
-_AWS_REDACTED_RE = re.compile(r"\b(AKIA|ASIA)\*+[0-9A-Z]*")
+_AWS_REDACTED_RE = re.compile(r"(AKIA|ASIA)(?:\*{4,}[0-9A-Z]*|[0-9A-Z]{16})")
+_SLACK_TOKEN_RE = re.compile(r"\b(xox[bpora]-|xapp-)[^\s\"'`]+")
+_URI_CREDS_RE = re.compile(r"(://)[^\s/@]+@")
+_SEC007_ASSIGN_RE = re.compile(r"^([^:=]{1,64}[:=]\s*).*$")
 _INLINE_SECRET_KV_RE = re.compile(
     r"""(?i)\b(pw|pwd|passwd|password|secret|token|api_key|apikey|auth_token|client_secret)\s*([=:])\s*(['"])([^'"\r\n]{1,120})\3"""
 )
@@ -57,12 +60,18 @@ def sanitize_agent_untrusted(text: str, max_len: int) -> str:
 
 def redact_agent_evidence(evidence: str, rule_id: str) -> str:
     """Apply universal secret redaction across every category per RFC §8."""
+    if rule_id == "SEC001":
+        return "[REDACTED_PRIVATE_KEY]"
     if rule_id == "SEC008":
         return "Tracked .env file contains credential-like assignment ([REDACTED])"
 
     redacted = sanitize_evidence(evidence)
     # RFC §8: AWS Access Key IDs show 4-char prefix only (0 trailing chars)
     redacted = _AWS_REDACTED_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _SLACK_TOKEN_RE.sub(r"\1[REDACTED_SLACK_TOKEN]", redacted)
+    redacted = _URI_CREDS_RE.sub(r"\1[REDACTED]@", redacted)
+    if rule_id == "SEC007":
+        redacted = _SEC007_ASSIGN_RE.sub(r'\1"[REDACTED]"', redacted)
     # Mask inline literal passwords/tokens even in SAST/CONFIG/WEB/LOGS lines
     redacted = _INLINE_SECRET_KV_RE.sub(r"\1\2\3[REDACTED]\3", redacted)
     redacted = _INLINE_PLAIN_KV_RE.sub(r"\1=[REDACTED]", redacted)
