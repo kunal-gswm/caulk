@@ -42,6 +42,7 @@ from caulk.reporting.pdf_report import (
 )
 from caulk.reporting.sarif import generate_sarif_report, write_sarif_report
 from caulk.reporting.terminal import render_terminal_report
+from caulk.rule_metadata import get_rule_metadata
 from caulk.rules.registry import registry
 from caulk.scanner import CaulkScanner
 from caulk.web.safety import UnsafeTargetError
@@ -465,26 +466,8 @@ def scan_command(
     )
 
 
-@rules_app.command(name="list")
-def list_rules_command(
-    format: Annotated[
-        OutputFormat,
-        typer.Option(
-            "--format",
-            "-f",
-            help="Output report format (text or json).",
-        ),
-    ] = OutputFormat.TEXT,
-    category: Annotated[
-        str | None,
-        typer.Option(
-            "--category",
-            "-c",
-            help="Filter rules by category (SECRET, CONFIGURATION, DEPENDENCY, SAST).",
-        ),
-    ] = None,
-) -> None:
-    """List all available deterministic security rules."""
+def _emit_rules(format: OutputFormat, category: str | None) -> None:
+    """Shared implementation for `caulk-security rules` and `caulk-security rules list`."""
     cat_filter: list[FindingCategory] | None = None
     if category:
         try:
@@ -498,19 +481,24 @@ def list_rules_command(
     if format == OutputFormat.JSON:
         import json
 
-        data = [
-            {
-                "rule_id": r.rule_id,
-                "title": r.title,
-                "description": r.description,
-                "severity": r.severity.value,
-                "confidence": r.confidence.value,
-                "category": r.category.value,
-                "file_patterns": r.file_patterns,
-                "references": r.references,
-            }
-            for r in rules
-        ]
+        data = []
+        for r in rules:
+            meta = get_rule_metadata(r.rule_id)
+            data.append(
+                {
+                    "rule_id": r.rule_id,
+                    "title": r.title,
+                    "description": r.description,
+                    "severity": r.severity.value,
+                    "confidence": r.confidence.value,
+                    "category": r.category.value,
+                    "file_patterns": r.file_patterns,
+                    "references": r.references,
+                    "why": meta.why if meta else "",
+                    "triage_hints": list(meta.triage_hints) if meta else [],
+                    "fix_hint": meta.fix_hint if meta else "",
+                }
+            )
         sys.stdout.write(json.dumps(data, indent=2) + "\n")
         sys.stdout.flush()
         return
@@ -532,6 +520,106 @@ def list_rules_command(
         )
 
     console.print(table)
+
+
+@rules_app.callback(invoke_without_command=True)
+def rules_callback(
+    ctx: typer.Context,
+    format: Annotated[
+        OutputFormat,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output report format (text or json).",
+        ),
+    ] = OutputFormat.TEXT,
+    category: Annotated[
+        str | None,
+        typer.Option(
+            "--category",
+            "-c",
+            help="Filter rules by category (SECRET, CONFIGURATION, DEPENDENCY, SAST).",
+        ),
+    ] = None,
+) -> None:
+    """List all available deterministic security rules."""
+    if ctx.invoked_subcommand is not None:
+        return
+    _emit_rules(format=format, category=category)
+
+
+@rules_app.command(name="list")
+def list_rules_command(
+    format: Annotated[
+        OutputFormat,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output report format (text or json).",
+        ),
+    ] = OutputFormat.TEXT,
+    category: Annotated[
+        str | None,
+        typer.Option(
+            "--category",
+            "-c",
+            help="Filter rules by category (SECRET, CONFIGURATION, DEPENDENCY, SAST).",
+        ),
+    ] = None,
+) -> None:
+    """List all available deterministic security rules."""
+    _emit_rules(format=format, category=category)
+
+
+@app.command(name="explain")
+def explain_command(
+    rule_id: Annotated[
+        str,
+        typer.Argument(help="Rule identifier to explain (e.g., SAST001, SEC005, DEP003)."),
+    ],
+    format: Annotated[
+        OutputFormat,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output format (text or json).",
+        ),
+    ] = OutputFormat.TEXT,
+) -> None:
+    """Explain a Caulk security rule with static why, triage hints, and fix guidance."""
+    norm_id = rule_id.strip().upper()
+    meta = get_rule_metadata(norm_id)
+    if meta is None:
+        err_console.print(f"[bold red]Error:[/bold red] Unknown rule ID '{rule_id}'.")
+        raise typer.Exit(code=EXIT_USAGE_ERROR)
+
+    rule = registry.get(norm_id)
+    references = list(rule.references) if rule is not None else []
+
+    if format == OutputFormat.JSON:
+        import json
+
+        payload = {
+            **meta.to_dict(),
+            "references": references,
+        }
+        sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+        sys.stdout.flush()
+        return
+
+    console.print(f"[bold cyan]{meta.rule_id}[/bold cyan] — {meta.title}")
+    console.print(
+        f"Category: [yellow]{meta.category}[/yellow]  Default Severity: [bold]{meta.default_severity}[/bold]"
+    )
+    console.print(f"\n[bold]Why:[/bold]\n  {meta.why}")
+    console.print("\n[bold]Triage Hints:[/bold]")
+    for hint in meta.triage_hints:
+        console.print(f"  - {hint}")
+    console.print(f"\n[bold]Fix Hint:[/bold]\n  {meta.fix_hint}")
+    if references:
+        console.print("\n[bold]References:[/bold]")
+        for ref in references:
+            console.print(f"  - {ref}")
 
 
 @app.command(name="init")
