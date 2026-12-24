@@ -45,7 +45,9 @@ Measurement-only comparison of **Caulk 0.8.0** (`caulk-security==0.8.0` from PyP
 | `concatenated_secret` | 4 | 4 | 2 | 0 | 0 | 4 | 0 |
 | `low_entropy_password` | 4 | 4 | 4 | 0 | 0 | 4 | 0 |
 | `db_url_markdown` | 4 | 4 | 4 | 0 | 4 | 0 | 0 |
-| **Total** | **40** | **40 (100.0%)** | **37 (92.5%)** | **23 (57.5%)** | **8 (20.0%)** | **33 (82.5%)** | **2 (5.0%)** |
+| **Total** | **40** | **40 (100.0%)** *(not held-out; generator tuned against Caulk)* | **37 (92.5%)** | **23 (57.5%)** | **8 (20.0%)** | **33 (82.5%)** | **2 (5.0%)** |
+
+> **Round 2 interpretation:** The Round 2 generator (`eval/recall_round2_generator.py`) was tuned against Caulk's own rules over several rounds, so Caulk's `40/40 (100.0%)` is **not** a held-out result. Likewise, the other tools' percentages (`57.5%` Gitleaks, `20.0%` TruffleHog `--no-verification`, `82.5%` `detect-secrets`, `5.0%` Semgrep) reflect which synthetic shapes and file formats the generator plants (such as notebooks, markdown DB URLs, and low-entropy passwords) as much as overall tool quality.
 
 **Supersession note (`37/40` -> `40/40`):**
 The earlier `37/40` (`92.5%`) result on `caulk-security==0.8.0` (kept above as superseded) was caused by two artifacts: (1) `eval/recall_round2_generator.py` previously used unsorted `rglob("*")` before `random.Random(2026)` directory selection, landing 3 of 40 cases under `ckan/i18n/*` / `netbox/translations/*`, and (2) `0.8.0` skipped all files in `i18n/`/`translations/` directories (`v0.8.1` narrowed this to `.po`/`.pot`/`.xlf`/`.xliff` and locale `.json`/`.yaml` UI phrases, restoring `40/40` on `--seed 2026` and `998/1,000` across 25 multi-seed runs).
@@ -66,6 +68,7 @@ The earlier `37/40` (`92.5%`) result on `caulk-security==0.8.0` (kept above as s
 | **Total (9 realistic cases)** | **9** | **8 (88.9%)** | **7 (77.8%)** | **7 (77.8%)** | **6 (66.7%)** | **7 (77.8%)** | **3 (33.3%)** |
 | `slack_token_non_realistic_alnum` *(non-realistic shape, negative case)* | 1 | 0 | 0 | 0 | 0 | 1 (`Base64 High Entropy String`) | — |
 
+- **Why Caulk misses 1 of 9 in Round 1 (`8/9`):** The single miss is `docs_db_url` (`docs/README.md`: `postgres://app:<pw>@db.example.org/app`). `SEC006` filters connections where `is_placeholder_string(user)` is `True`, and `"app"` is in the placeholder list, so the URI is skipped.
 - **Invalid `slack_token` case in the superseded `v0.8.0` run:** The earlier `v0.8.0` table claimed Caulk missed `slack_token` (`0`) while Gitleaks and `detect-secrets` caught it (`1`). In that run, `eval/head_to_head_runner.py` generated `xoxb-<12alnum>-<12alnum>-<24alnum>` using letters+digits in the numeric ID segments—an invalid Slack token format. Neither Gitleaks (`slack-bot-token`), `detect-secrets` (`SlackDetector`), nor TruffleHog (`Slack`) matched it as a Slack token; Gitleaks only matched `generic-api-key` (from `SLACK_TOKEN = "..."`) and `detect-secrets` matched `Base64 High Entropy String`. With realistic numeric ID segments (`xoxb-<12d>-<12d>-<24alnum>`), Caulk `main` (`SEC005:CRITICAL`), Gitleaks (`slack-bot-token`), and TruffleHog (`Slack`) all detect it, while the old alphanumeric shape is retained as `slack_token_non_realistic_alnum` (labelled non-realistic negative case).
 
 ### 2.3 Synthetic Python SAST (10 cases)
