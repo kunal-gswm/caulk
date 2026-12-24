@@ -6,6 +6,7 @@ and report generation.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import io
 import re
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from caulk import __version__
 from caulk.baseline import BaselineFile, apply_baseline
-from caulk.config import CaulkConfig
+from caulk.config import DEFAULT_EXCLUDED_PATTERNS, CaulkConfig
 from caulk.discovery import discover_project
 from caulk.git_exec import run_git
 from caulk.models import (
@@ -460,9 +461,22 @@ class CaulkScanner:
         start_time = time.perf_counter()
         errors: list[str] = []
         checks_not_performed: list[str] = []
+        not_checked_records: list[dict[str, object]] = []
 
         # 1. Discover project files and ecosystems
         inventory = discover_project(target_path, config=self.config)
+
+        default_excludes_set = set(DEFAULT_EXCLUDED_PATTERNS)
+        user_excludes = [p for p in self.config.exclude_patterns if p not in default_excludes_set]
+
+        def _matches_any(rel_str: str, patterns: list[str]) -> bool:
+            norm = rel_str.replace("\\", "/")
+            parts = norm.split("/")
+            name = parts[-1] if parts else norm
+            return any(
+                fnmatch.fnmatch(norm, pat) or fnmatch.fnmatch(name, pat) or pat in parts
+                for pat in patterns
+            )
 
         # Record coverage gaps from skipped oversized or unreadable files
         incomplete_prefixes = (
@@ -476,16 +490,56 @@ class CaulkScanner:
             "exceeded_max_depth_",
         )
         for skip in inventory.skipped:
-            if skip.reason == "dangling_symlink":
+            norm_rel = skip.rel_path.replace("\\", "/")
+            if skip.reason == "binary_file":
+                not_checked_records.append(
+                    {
+                        "category": "unsupported_type",
+                        "reason": "binary_file",
+                        "affects_scope_completeness": False,
+                        "path": norm_rel,
+                    }
+                )
+            elif skip.reason in ("excluded_directory", "excluded_file"):
+                # Built-in defaults are omitted from excluded_by_config; user-configured exclusions are recorded.
+                if (
+                    user_excludes
+                    and _matches_any(norm_rel, user_excludes)
+                    and not _matches_any(norm_rel, list(default_excludes_set))
+                ):
+                    not_checked_records.append(
+                        {
+                            "category": "excluded_by_config",
+                            "reason": skip.reason,
+                            "affects_scope_completeness": False,
+                            "path": norm_rel,
+                        }
+                    )
+            elif skip.reason == "dangling_symlink":
                 checks_not_performed.append(
                     f"Skipped dangling symlink {skip.rel_path}: target does not exist"
+                )
+                not_checked_records.append(
+                    {
+                        "category": "check_not_run",
+                        "reason": "dangling_symlink",
+                        "affects_scope_completeness": False,
+                        "path": norm_rel,
+                    }
                 )
             elif skip.reason == "internal_dir_symlink":
                 checks_not_performed.append(
                     f"Skipped internal directory symlink {skip.rel_path}: internal_dir_symlink"
                 )
+                not_checked_records.append(
+                    {
+                        "category": "check_not_run",
+                        "reason": "internal_dir_symlink",
+                        "affects_scope_completeness": False,
+                        "path": norm_rel,
+                    }
+                )
             elif skip.reason.startswith(incomplete_prefixes):
-                norm_rel = skip.rel_path.replace("\\", "/")
                 if skip.reason.startswith("file_too_large_") and (
                     _is_oversized_notice_path(norm_rel)
                     or (
@@ -500,8 +554,39 @@ class CaulkScanner:
                     checks_not_performed.append(
                         f"Skipped oversized data/vendored/non-production file ({skip.rel_path}): {skip.reason}"
                     )
+                    not_checked_records.append(
+                        {
+                            "category": "size_limit",
+                            "reason": skip.reason,
+                            "affects_scope_completeness": False,
+                            "path": norm_rel,
+                        }
+                    )
                 else:
                     errors.append(f"Skipped {skip.rel_path}: {skip.reason}")
+                    nc_cat = (
+                        "size_limit"
+                        if skip.reason.startswith("file_too_large_")
+                        else "check_not_run"
+                    )
+                    not_checked_records.append(
+                        {
+                            "category": nc_cat,
+                            "reason": skip.reason,
+                            "affects_scope_completeness": True,
+                            "path": norm_rel,
+                        }
+                    )
+
+        if self.config.disabled_rules:
+            not_checked_records.append(
+                {
+                    "category": "excluded_by_config",
+                    "reason": "disabled_rules",
+                    "affects_scope_completeness": False,
+                    "path": ".",
+                }
+            )
 
         # 2. Prepare scan context
         context = ScanContext(inventory=inventory, config=self.config)
@@ -526,7 +611,10 @@ class CaulkScanner:
             else:
                 project_rules.append(rule)
 
+        precomputed_source_texts: dict[str, str] = {}
+        precomputed_py_asts: dict[str, ast.AST] = {}
         for file in inventory.files:
+            before_count = len(raw_findings)
             for rule in file_rules:
                 if rule.applies_to_file(file):
                     try:
@@ -536,6 +624,14 @@ class CaulkScanner:
                         context.record_diagnostic(
                             f"Rule {rule.rule_id} failed on {file.rel_path}: {type(err).__name__}"
                         )
+            if len(raw_findings) > before_count:
+                norm_p = normalize_repo_path(file.rel_path)
+                if file.path in context._file_cache:
+                    precomputed_source_texts[norm_p] = context._file_cache[file.path]
+                if file.path in context._ast_cache:
+                    cached_ast = context._ast_cache[file.path]
+                    if cached_ast is not None:
+                        precomputed_py_asts[norm_p] = cached_ast
 
         for rule in project_rules:
             try:
@@ -544,6 +640,14 @@ class CaulkScanner:
             except Exception as err:
                 has_global_error = True
                 errors.append(f"Rule {rule.rule_id} encountered an error: {err}")
+                not_checked_records.append(
+                    {
+                        "category": "check_not_run",
+                        "reason": "rule_error",
+                        "affects_scope_completeness": True,
+                        "path": ".",
+                    }
+                )
 
         # 5. Optional advisory dependency scan
         if self.config.enable_advisories:
@@ -552,25 +656,75 @@ class CaulkScanner:
             raw_findings.extend(dep_findings)
             if dep_errors:
                 has_global_error = True
+                not_checked_records.append(
+                    {
+                        "category": "check_not_run",
+                        "reason": "advisory_error",
+                        "affects_scope_completeness": True,
+                        "path": ".",
+                    }
+                )
             errors.extend(dep_errors)
         else:
             checks_not_performed.append(
                 "External dependency vulnerability advisories were skipped (offline mode). "
                 "Enable with --check-vulns."
             )
+            not_checked_records.append(
+                {
+                    "category": "check_not_run",
+                    "reason": "offline_advisories_skipped",
+                    "affects_scope_completeness": False,
+                    "path": ".",
+                }
+            )
 
         # 6. Aggregate per-file diagnostics recorded by ScanContext
         for diag in context.diagnostics:
             if diag.startswith("Skipped Jinja-templated Python file "):
+                j_rel = diag[len("Skipped Jinja-templated Python file ") :].split(": ", 1)[0]
                 if diag not in checks_not_performed:
                     checks_not_performed.append(diag)
+                not_checked_records.append(
+                    {
+                        "category": "parse_failure",
+                        "reason": "jinja_template",
+                        "affects_scope_completeness": False,
+                        "path": j_rel,
+                    }
+                )
                 continue
             if diag.startswith("AST parsing failed for "):
                 ast_rel = diag[len("AST parsing failed for ") :].split(": ", 1)[0]
                 if _is_test_fixture_path(ast_rel):
                     if diag not in checks_not_performed:
                         checks_not_performed.append(diag)
+                    not_checked_records.append(
+                        {
+                            "category": "parse_failure",
+                            "reason": "ast_parse_error_non_prod",
+                            "affects_scope_completeness": False,
+                            "path": ast_rel,
+                        }
+                    )
                     continue
+                not_checked_records.append(
+                    {
+                        "category": "parse_failure",
+                        "reason": "ast_parse_error",
+                        "affects_scope_completeness": True,
+                        "path": ast_rel,
+                    }
+                )
+            elif diag not in errors:
+                not_checked_records.append(
+                    {
+                        "category": "check_not_run",
+                        "reason": "rule_error",
+                        "affects_scope_completeness": True,
+                        "path": ".",
+                    }
+                )
             if diag not in errors:
                 errors.append(diag)
 
@@ -597,11 +751,26 @@ class CaulkScanner:
                     inline_suppressions += 1
             else:
                 active_raw_findings.append(f)
+        active_paths = {normalize_repo_path(f.file_path) for f in active_raw_findings}
+        precomputed_source_texts = {
+            p: t for p, t in precomputed_source_texts.items() if p in active_paths
+        }
+        precomputed_py_asts = {
+            p: tree for p, tree in precomputed_py_asts.items() if p in active_paths
+        }
         context.clear_caches()
 
         if len(inventory.files) == 0:
             errors.append(
                 "No files were scanned (all files excluded or target directory has no scannable files)."
+            )
+            not_checked_records.append(
+                {
+                    "category": "check_not_run",
+                    "reason": "no_scannable_files",
+                    "affects_scope_completeness": True,
+                    "path": ".",
+                }
             )
 
         # 8. Sanitize and redact all evidence
@@ -731,4 +900,7 @@ class CaulkScanner:
             findings=sorted_findings,
             summary=summary,
             errors=errors,
+            not_checked_records=not_checked_records,
+            _precomputed_source_texts=precomputed_source_texts,
+            _precomputed_py_asts=precomputed_py_asts,
         )

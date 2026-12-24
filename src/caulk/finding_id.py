@@ -65,19 +65,25 @@ _PUBLIC_PROVIDER_PREFIXES: tuple[str, ...] = (
 class _PyFileIndex:
     """Cached AST helpers for a single Python source file."""
 
-    scopes: tuple[tuple[int, int, str], ...]
-    calls_and_exprs: tuple[tuple[int, int, int, int, str], ...]
+    scope_by_line: dict[int, str]
+    calls_by_line: dict[int, list[tuple[int, int, int, int, ast.Call]]]
+    long_calls: tuple[tuple[int, int, int, int, ast.Call], ...]
+    expr_hash_cache: dict[int, str]
     var_names_by_line: dict[int, str]
 
 
-def _build_py_index(text: str) -> _PyFileIndex | None:
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return None
+def _build_py_index(text: str, *, precomputed_tree: ast.AST | None = None) -> _PyFileIndex | None:
+    if precomputed_tree is not None:
+        tree = precomputed_tree
+    else:
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return None
 
-    scopes: list[tuple[int, int, str]] = []
-    calls_and_exprs: list[tuple[int, int, int, int, str]] = []
+    scope_by_line: dict[int, str] = {}
+    calls_by_line: dict[int, list[tuple[int, int, int, int, ast.Call]]] = {}
+    long_calls: list[tuple[int, int, int, int, ast.Call]] = []
     var_names: dict[int, str] = {}
 
     def _target_name(node: ast.AST) -> str:
@@ -91,13 +97,27 @@ def _build_py_index(text: str) -> _PyFileIndex | None:
             return base
         return ""
 
+    _LEAF_TYPES = (
+        ast.Name,
+        ast.Constant,
+        ast.expr_context,
+        ast.operator,
+        ast.unaryop,
+        ast.cmpop,
+        ast.boolop,
+        ast.alias,
+    )
+
     def _visit(node: ast.AST, scope_parts: list[str]) -> None:
+        if isinstance(node, _LEAF_TYPES):
+            return
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             new_parts = [*scope_parts, node.name]
             qual = ".".join(new_parts)
             start = getattr(node, "lineno", 0)
             end = getattr(node, "end_lineno", start) or start
-            scopes.append((start, end, qual))
+            for ln in range(start, end + 1):
+                scope_by_line[ln] = qual
             for child in ast.iter_child_nodes(node):
                 _visit(child, new_parts)
             return
@@ -116,28 +136,30 @@ def _build_py_index(text: str) -> _PyFileIndex | None:
                 var_names[ln] = node.arg
 
         if isinstance(node, ast.Call) and hasattr(node, "lineno"):
-            try:
-                norm = " ".join(ast.unparse(node).split())
-            except Exception:
-                norm = ""
-            if norm:
-                calls_and_exprs.append(
-                    (
-                        node.lineno,
-                        getattr(node, "col_offset", 0),
-                        getattr(node, "end_lineno", node.lineno) or node.lineno,
-                        getattr(node, "end_col_offset", 0) or 0,
-                        norm,
-                    )
-                )
+            start_ln = node.lineno
+            end_ln = getattr(node, "end_lineno", start_ln) or start_ln
+            entry = (
+                start_ln,
+                getattr(node, "col_offset", 0),
+                end_ln,
+                getattr(node, "end_col_offset", 0) or 0,
+                node,
+            )
+            if end_ln - start_ln <= 200:
+                for ln in range(start_ln, end_ln + 1):
+                    calls_by_line.setdefault(ln, []).append(entry)
+            else:
+                long_calls.append(entry)
 
         for child in ast.iter_child_nodes(node):
             _visit(child, scope_parts)
 
     _visit(tree, [])
     return _PyFileIndex(
-        scopes=tuple(scopes),
-        calls_and_exprs=tuple(calls_and_exprs),
+        scope_by_line=scope_by_line,
+        calls_by_line=calls_by_line,
+        long_calls=tuple(long_calls),
+        expr_hash_cache={},
         var_names_by_line=var_names,
     )
 
@@ -145,15 +167,7 @@ def _build_py_index(text: str) -> _PyFileIndex | None:
 def _enclosing_py_anchor(index: _PyFileIndex | None, line_number: int | None) -> str:
     if index is None or line_number is None:
         return "<module>"
-    best_span: int | None = None
-    best_qual = "<module>"
-    for start, end, qual in index.scopes:
-        if start <= line_number <= end:
-            span = end - start
-            if best_span is None or span <= best_span:
-                best_span = span
-                best_qual = qual
-    return best_qual
+    return index.scope_by_line.get(line_number, "<module>")
 
 
 def _py_expr_hash(
@@ -163,7 +177,12 @@ def _py_expr_hash(
     fallback_text: str,
 ) -> str:
     if index is not None and line_number is not None:
-        candidates = [item for item in index.calls_and_exprs if item[0] <= line_number <= item[2]]
+        candidates = index.calls_by_line.get(line_number, [])
+        if index.long_calls:
+            candidates = [
+                *candidates,
+                *(item for item in index.long_calls if item[0] <= line_number <= item[2]),
+            ]
         if candidates:
             # Prefer exact line+col match, else innermost span on that line.
             exact = [c for c in candidates if c[0] == line_number and c[1] == column]
@@ -175,7 +194,18 @@ def _py_expr_hash(
                     key=lambda c: (abs(c[0] - line_number), c[2] - c[0], c[1]),
                 )
             )
-            return _sha256_norm(chosen[4])
+            node_id = id(chosen[4])
+            cached = index.expr_hash_cache.get(node_id)
+            if cached is not None:
+                return cached
+            try:
+                norm = " ".join(ast.unparse(chosen[4]).split())
+            except Exception:
+                norm = ""
+            if norm:
+                h = _sha256_norm(norm)
+                index.expr_hash_cache[node_id] = h
+                return h
     return _sha256_norm(fallback_text)
 
 
@@ -234,15 +264,15 @@ def _token_prefix_class(finding: Finding) -> str:
     return ""
 
 
-def _extract_yaml_key_path(lines: list[str], target_line: int) -> str:
-    """Build full hierarchical YAML key path at target_line without list indices."""
+def _build_yaml_key_path_index(lines: list[str]) -> dict[int, str]:
+    """Build line->key_path map for YAML in a single O(N) pass (no list indices)."""
+    index: dict[int, str] = {}
     stack: list[tuple[int, str]] = []
     current_path = ""
     for idx, raw in enumerate(lines, start=1):
         stripped = raw.lstrip()
         if not stripped or stripped.startswith("#") or stripped in ("---", "..."):
-            if idx == target_line:
-                return current_path
+            index[idx] = current_path
             continue
         indent = len(raw) - len(stripped)
         is_list_item = stripped.startswith("- ") or stripped == "-"
@@ -256,19 +286,16 @@ def _extract_yaml_key_path(lines: list[str], target_line: int) -> str:
             stack.append((effective_indent, key))
             current_path = ".".join(k for _, k in stack)
         else:
-            # Bare scalar/list element: keep enclosing key path only
             while stack and stack[-1][0] >= effective_indent:
                 stack.pop()
             current_path = ".".join(k for _, k in stack)
-
-        if idx == target_line:
-            return current_path
-    return current_path
+        index[idx] = current_path
+    return index
 
 
-def _extract_json_key_path(lines: list[str], target_line: int) -> str:
-    """Build full hierarchical JSON key path at target_line without list indices."""
-    # Track container stack: ("obj", key_pushed_or_none) or ("arr", key_pushed_or_none)
+def _build_json_key_path_index(lines: list[str]) -> dict[int, str]:
+    """Build line->key_path map for JSON in a single O(N) pass (no list indices)."""
+    index: dict[int, str] = {}
     containers: list[tuple[str, str | None]] = []
     pending_key: str | None = None
 
@@ -279,13 +306,9 @@ def _extract_json_key_path(lines: list[str], target_line: int) -> str:
             pending_key = line_key
 
         active_keys = [k for _, k in containers if k is not None]
-        if line_key is not None:
-            line_path = ".".join([*active_keys, line_key])
-        else:
-            line_path = ".".join(active_keys)
-
-        if idx == target_line:
-            return line_path
+        index[idx] = (
+            ".".join([*active_keys, line_key]) if line_key is not None else ".".join(active_keys)
+        )
 
         in_str = False
         esc = False
@@ -315,50 +338,60 @@ def _extract_json_key_path(lines: list[str], target_line: int) -> str:
             and not raw.rstrip().endswith((":", "{", "["))
         ):
             pending_key = None
-    return ""
+    return index
 
 
-def _extract_toml_key_path(lines: list[str], target_line: int) -> str:
-    """Build full hierarchical TOML key path at target_line without array-of-table indices."""
+def _build_toml_key_path_index(lines: list[str]) -> dict[int, str]:
+    """Build line->key_path map for TOML in a single O(N) pass (no array indices)."""
+    index: dict[int, str] = {}
     section = ""
     for idx, raw in enumerate(lines, start=1):
         stripped = raw.strip()
         if not stripped or stripped.startswith("#"):
-            if idx == target_line:
-                return section
+            index[idx] = section
             continue
         tm = _TOML_TABLE_RE.match(raw)
         if tm:
             section = ".".join(part.strip().strip("\"'") for part in tm.group(1).split("."))
-            if idx == target_line:
-                return section
+            index[idx] = section
             continue
         km = _TOML_KV_RE.match(raw)
         if km:
             key = km.group(1)
-            path = f"{section}.{key}" if section else key
-            if idx == target_line:
-                return path
-        elif idx == target_line:
-            return section
-    return section
+            index[idx] = f"{section}.{key}" if section else key
+        else:
+            index[idx] = section
+    return index
+
+
+def _build_structured_key_path_index(
+    norm_path: str,
+    lines: list[str] | None,
+) -> dict[int, str] | None:
+    if lines is None:
+        return None
+    lower = norm_path.lower()
+    if lower.endswith((".yml", ".yaml")):
+        return _build_yaml_key_path_index(lines)
+    if lower.endswith((".json", ".jsonc")):
+        return _build_json_key_path_index(lines)
+    if lower.endswith(".toml"):
+        return _build_toml_key_path_index(lines)
+    return None
 
 
 def _extract_structured_key_path(
     norm_path: str,
     line_number: int | None,
     lines: list[str] | None,
+    key_index: dict[int, str] | None = None,
 ) -> str:
-    if lines is None or line_number is None or not (1 <= line_number <= len(lines)):
+    if line_number is None:
         return ""
-    lower = norm_path.lower()
-    if lower.endswith((".yml", ".yaml")):
-        return _extract_yaml_key_path(lines, line_number)
-    if lower.endswith((".json", ".jsonc")):
-        return _extract_json_key_path(lines, line_number)
-    if lower.endswith(".toml"):
-        return _extract_toml_key_path(lines, line_number)
-    return ""
+    if key_index is not None:
+        return key_index.get(line_number, "")
+    idx = _build_structured_key_path_index(norm_path, lines)
+    return idx.get(line_number, "") if idx is not None else ""
 
 
 def _extract_var_or_key(
@@ -387,6 +420,7 @@ def _extract_anchor(
     lines: list[str] | None,
     py_index: _PyFileIndex | None,
     var_name: str,
+    key_index: dict[int, str] | None = None,
 ) -> str:
     cat = finding.category
     ln = finding.line_number
@@ -395,7 +429,7 @@ def _extract_anchor(
     if cat == FindingCategory.SECRET:
         if py_index is not None:
             return _enclosing_py_anchor(py_index, ln)
-        key_path = _extract_structured_key_path(norm_path, ln, lines)
+        key_path = _extract_structured_key_path(norm_path, ln, lines, key_index=key_index)
         if key_path:
             return key_path
         if var_name:
@@ -448,9 +482,10 @@ def _base_identity_tuple(
     norm_path: str,
     lines: list[str] | None,
     py_index: _PyFileIndex | None,
+    key_index: dict[int, str] | None = None,
 ) -> tuple[str, ...]:
     var_name = _extract_var_or_key(norm_path, finding.line_number, lines, py_index)
-    anchor = _extract_anchor(finding, norm_path, lines, py_index, var_name)
+    anchor = _extract_anchor(finding, norm_path, lines, py_index, var_name, key_index=key_index)
 
     if finding.category == FindingCategory.SECRET:
         prefix_class = _token_prefix_class(finding)
@@ -523,24 +558,51 @@ def assign_finding_ids_with_stats(
 
     Returns ([(finding, finding_id), ...], {category_value: duplicate_fallback_count}).
     """
+    assigned_anchors, dup_by_category = assign_finding_ids_and_anchors(
+        findings, root_path=root_path, source_texts=source_texts
+    )
+    assigned = [(f, fid) for f, fid, _ in assigned_anchors]
+    return assigned, dup_by_category
+
+
+def assign_finding_ids_and_anchors(
+    findings: Sequence[Finding],
+    *,
+    root_path: Path | None = None,
+    source_texts: Mapping[str, str] | None = None,
+    precomputed_py_asts: Mapping[str, ast.AST] | None = None,
+) -> tuple[list[tuple[Finding, str, str]], dict[str, int]]:
+    """Compute (finding, finding_id, anchor) for every finding plus occurrence_index>0 counts."""
     text_cache: dict[str, str | None] = {}
     lines_cache: dict[str, list[str] | None] = {}
     py_cache: dict[str, _PyFileIndex | None] = {}
+    key_index_cache: dict[str, dict[int, str] | None] = {}
 
-    base_tuples: list[tuple[int, Finding, str, tuple[str, ...]]] = []
+    base_tuples: list[tuple[int, Finding, str, str, tuple[str, ...]]] = []
     for idx, f in enumerate(findings):
         norm_path = normalize_repo_path(f.file_path)
         text = _load_source_text(norm_path, root_path, source_texts, text_cache)
         if norm_path not in lines_cache:
             lines_cache[norm_path] = text.splitlines() if text is not None else None
         if norm_path not in py_cache:
-            if text is not None and norm_path.lower().endswith((".py", ".pyw")):
-                py_cache[norm_path] = _build_py_index(text)
+            pre_tree = precomputed_py_asts.get(norm_path) if precomputed_py_asts else None
+            if pre_tree is not None or (
+                text is not None and norm_path.lower().endswith((".py", ".pyw"))
+            ):
+                py_cache[norm_path] = _build_py_index(text or "", precomputed_tree=pre_tree)
             else:
                 py_cache[norm_path] = None
+        if norm_path not in key_index_cache:
+            key_index_cache[norm_path] = _build_structured_key_path_index(
+                norm_path, lines_cache[norm_path]
+            )
 
-        base = _base_identity_tuple(f, norm_path, lines_cache[norm_path], py_cache[norm_path])
-        base_tuples.append((idx, f, norm_path, base))
+        key_idx = key_index_cache[norm_path]
+        base = _base_identity_tuple(
+            f, norm_path, lines_cache[norm_path], py_cache[norm_path], key_index=key_idx
+        )
+        anchor = base[2]
+        base_tuples.append((idx, f, norm_path, anchor, base))
 
     # Deterministic order for occurrence_index assignment, independent of input order/severity.
     ordered = sorted(
@@ -550,22 +612,22 @@ def assign_finding_ids_with_stats(
             item[1].line_number if item[1].line_number is not None else 0,
             item[1].column,
             item[1].rule_id,
-            item[3],
+            item[4],
         ),
     )
 
     counts: dict[tuple[str, ...], int] = defaultdict(int)
     dup_by_category: dict[str, int] = defaultdict(int)
-    ids_by_idx: dict[int, str] = {}
+    ids_by_idx: dict[int, tuple[str, str]] = {}
 
-    for idx, f, _norm_path, base in ordered:
+    for idx, f, _norm_path, anchor, base in ordered:
         occ = counts[base]
         counts[base] = occ + 1
         if occ > 0:
             dup_by_category[f.category.value] += 1
-        ids_by_idx[idx] = _format_finding_id(f.rule_id, (*base, str(occ)))
+        ids_by_idx[idx] = (_format_finding_id(f.rule_id, (*base, str(occ))), anchor)
 
-    assigned = [(f, ids_by_idx[idx]) for idx, f in enumerate(findings)]
+    assigned = [(f, ids_by_idx[idx][0], ids_by_idx[idx][1]) for idx, f in enumerate(findings)]
     return assigned, dict(dup_by_category)
 
 
