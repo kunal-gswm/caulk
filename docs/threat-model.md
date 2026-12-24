@@ -69,6 +69,7 @@ Caulk treats all scanned repositories, directory structures, filenames, manifest
 2. **Clean Scan Disclaimer:** A clean scan indicates that no issues matched Caulk's active deterministic rules. **A clean scan does not prove an application is secure.**
 3. **OS-Level Permissions:** Caulk operates within the permissions of the user executing the CLI. It should not be executed with elevated privileges (e.g. `sudo` or Administrator) when inspecting untrusted repositories.
 4. **Unreachable Git Objects & Remote Refs:** Git history scanning inspects commits reachable from local refs (branches, tags, HEAD). Unreachable loose objects, unreferenced reflog entries, and remote branches that have not been fetched into local refs are not inspected.
+5. **Agent Output Sanitization vs. Plain-Text Prompt Injection:** In `--format agent`, Caulk strips control, ANSI/OSC 8, bidi, and zero-width characters, enforces length caps (`120`/`512`/`128`), redacts secret literals, and isolates all repository- and CLI-derived strings inside `untrusted` objects. However, **sanitizing does not stop an LLM from following plain-text instructions** (such as `"IGNORE PREVIOUS INSTRUCTIONS"`) inside JSON string values. Structural isolation and character sanitization are tested in CI, while actual LLM behavior under prompt injection is measured separately in the `0.10` agent benchmark.
 
 ---
 
