@@ -46,9 +46,11 @@ Every design decision below records **the choice**, **alternatives rejected**, a
   "scope": "full",
   "scope_details": {
     "mode": "full",
-    "paths": [],
-    "base_ref": null,
-    "files_inspected": 42
+    "files_inspected": 42,
+    "untrusted": {
+      "paths": [],
+      "base_ref": null
+    }
   },
   "scope_fully_inspected": true,
   "whole_repo_inspected": false,
@@ -75,7 +77,7 @@ Every design decision below records **the choice**, **alternatives rejected**, a
 - **Choice:**
   - Replace `"is_complete"` in `--format agent` with:
     - `scope`: `"full" | "partial"`.
-    - `scope_details.mode`: `"full" | "files" | "staged" | "since"` (plus `paths` for `files`/`staged`, `base_ref` for `since`).
+    - `scope_details.mode`: `"full" | "files" | "staged" | "since"` (plus `scope_details.files_inspected` count, and repo/CLI-derived `untrusted.paths` and `untrusted.base_ref` sanitized with the same pipeline).
     - `scope_fully_inspected` (`bool`): `true` iff `not any(entry.affects_scope_completeness for entry in all_not_checked)`. **Requirement:** for `--scope full` (`mode == "full"`), `scope_fully_inspected` **must equal** Caulk's existing `is_complete` (`not bool(errors)`) for every repository and every notice/skip condition.
     - `whole_repo_inspected` (`bool`): `true` **only** if `scope == "full"`, `scope_fully_inspected == true`, and **no** `not_checked` entry exists other than `unsupported_type` (binary files) and Caulk's built-in default exclusions (`.git/`, `node_modules/`, `__pycache__/`, `.venv/`, etc.).
       - User-configured exclusions (`excluded_by_config`), oversized data/vendored/non-production skips, Jinja templates, test-path AST parse skips, `dangling_symlink`/`internal_dir_symlink`, and `--offline` skipping `DEP003` all make `whole_repo_inspected` `false`, even though they do **not** affect `scope_fully_inspected` or exit codes.

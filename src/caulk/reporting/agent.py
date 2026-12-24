@@ -22,6 +22,7 @@ MAX_NOT_CHECKED_PER_CATEGORY = 100
 MAX_EVIDENCE_CHARS = 120
 MAX_PATH_CHARS = 512
 MAX_ANCHOR_CHARS = 128
+MAX_REF_CHARS = 128
 
 _NOT_CHECKED_CATEGORIES = (
     "excluded_by_config",
@@ -421,21 +422,59 @@ def generate_agent_dict(
     effective_scope = scope
     effective_details: dict[str, Any]
     if scope_details is not None:
-        effective_details = dict(scope_details)
+        raw_untrusted = scope_details.get("untrusted")
+        if isinstance(raw_untrusted, Mapping):
+            raw_paths = raw_untrusted.get("paths", [])
+            raw_ref = raw_untrusted.get("base_ref")
+        else:
+            raw_paths = scope_details.get("paths", [])
+            raw_ref = scope_details.get("base_ref")
+        effective_details = {
+            "mode": str(scope_details.get("mode", "full")),
+            "files_inspected": int(scope_details.get("files_inspected", 0)),
+            "untrusted": {
+                "paths": [
+                    redact_agent_untrusted_field(
+                        str(p), MAX_PATH_CHARS, extra_literals=scan_wide_sorted
+                    )
+                    for p in raw_paths
+                ],
+                "base_ref": (
+                    redact_agent_untrusted_field(
+                        str(raw_ref), MAX_REF_CHARS, extra_literals=scan_wide_sorted
+                    )
+                    if raw_ref is not None
+                    else None
+                ),
+            },
+        }
     elif result._scope_mode != "full":
         effective_scope = "partial"
         effective_details = {
             "mode": result._scope_mode,
-            "paths": list(result._scope_paths),
-            "base_ref": result._scope_base_ref,
             "files_inspected": int(result._files_inspected),
+            "untrusted": {
+                "paths": [
+                    redact_agent_untrusted_field(p, MAX_PATH_CHARS, extra_literals=scan_wide_sorted)
+                    for p in result._scope_paths
+                ],
+                "base_ref": (
+                    redact_agent_untrusted_field(
+                        result._scope_base_ref, MAX_REF_CHARS, extra_literals=scan_wide_sorted
+                    )
+                    if result._scope_base_ref is not None
+                    else None
+                ),
+            },
         }
     else:
         effective_details = {
             "mode": "full",
-            "paths": [],
-            "base_ref": None,
             "files_inspected": int(result._files_inspected),
+            "untrusted": {
+                "paths": [],
+                "base_ref": None,
+            },
         }
 
     nc_counts, nc_list, scope_fully_inspected, has_non_binary_skip = _build_not_checked(
@@ -540,7 +579,7 @@ def validate_agent_output(payload: dict[str, Any]) -> None:
     if payload["scope"] not in ("full", "partial"):
         raise ValueError(f"Invalid scope: {payload['scope']!r}")
     sd = payload["scope_details"]
-    if set(sd.keys()) != {"mode", "paths", "base_ref", "files_inspected"}:
+    if set(sd.keys()) != {"mode", "files_inspected", "untrusted"}:
         raise ValueError(f"Invalid scope_details keys: {sd.keys()}")
     if (
         not isinstance(sd["files_inspected"], int)
@@ -550,6 +589,18 @@ def validate_agent_output(payload: dict[str, Any]) -> None:
         raise ValueError(f"Invalid scope_details.files_inspected: {sd['files_inspected']!r}")
     if sd["mode"] not in ("full", "files", "staged", "since"):
         raise ValueError(f"Invalid scope_details.mode: {sd['mode']!r}")
+    sd_untrusted = sd["untrusted"]
+    if not isinstance(sd_untrusted, dict) or set(sd_untrusted.keys()) != {"paths", "base_ref"}:
+        raise ValueError(f"Invalid scope_details.untrusted: {sd_untrusted!r}")
+    if not isinstance(sd_untrusted["paths"], list) or any(
+        not isinstance(p, str) or len(p) > MAX_PATH_CHARS for p in sd_untrusted["paths"]
+    ):
+        raise ValueError("Invalid scope_details.untrusted.paths")
+    if sd_untrusted["base_ref"] is not None and (
+        not isinstance(sd_untrusted["base_ref"], str)
+        or len(sd_untrusted["base_ref"]) > MAX_REF_CHARS
+    ):
+        raise ValueError("Invalid scope_details.untrusted.base_ref")
     if not isinstance(payload["scope_fully_inspected"], bool):
         raise ValueError("scope_fully_inspected must be bool")
     if not isinstance(payload["whole_repo_inspected"], bool):

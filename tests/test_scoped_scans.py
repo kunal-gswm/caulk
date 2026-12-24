@@ -54,9 +54,11 @@ def test_scoped_files_agent_output_and_exit_codes(tmp_path: Path) -> None:
     assert data_clean["scope"] == "partial"
     assert data_clean["scope_details"] == {
         "mode": "files",
-        "paths": ["clean.py"],
-        "base_ref": None,
         "files_inspected": 1,
+        "untrusted": {
+            "paths": ["clean.py"],
+            "base_ref": None,
+        },
     }
     assert data_clean["whole_repo_inspected"] is False
     assert data_clean["scope_fully_inspected"] is True
@@ -147,7 +149,7 @@ def test_scoped_staged_uses_index_blob_not_working_tree(tmp_path: Path) -> None:
     data = json.loads(res.output)
     assert data["scope"] == "partial"
     assert data["scope_details"]["mode"] == "staged"
-    assert data["scope_details"]["paths"] == ["app.py"]
+    assert data["scope_details"]["untrusted"]["paths"] == ["app.py"]
     assert data["whole_repo_inspected"] is False
     assert data["findings"] == []
 
@@ -190,8 +192,8 @@ def test_scoped_git_deletions_renames_binary_and_since(tmp_path: Path) -> None:
     assert res_staged.exit_code == 1
     d_staged = json.loads(res_staged.output)
     assert d_staged["scope_details"]["mode"] == "staged"
-    assert "new_name.py" in d_staged["scope_details"]["paths"]
-    assert "to_delete.py" not in d_staged["scope_details"]["paths"]
+    assert "new_name.py" in d_staged["scope_details"]["untrusted"]["paths"]
+    assert "to_delete.py" not in d_staged["scope_details"]["untrusted"]["paths"]
     assert any(nc["category"] == "unsupported_type" for nc in d_staged["not_checked"])
     assert any(
         nc["category"] == "check_not_run" and nc["reason"] == "submodule_skipped"
@@ -216,7 +218,7 @@ def test_scoped_git_deletions_renames_binary_and_since(tmp_path: Path) -> None:
     d_since = json.loads(res_since.output)
     assert d_since["scope"] == "partial"
     assert d_since["scope_details"]["mode"] == "since"
-    assert d_since["scope_details"]["base_ref"] == "HEAD~1"
+    assert d_since["scope_details"]["untrusted"]["base_ref"] == "HEAD~1"
     assert d_since["whole_repo_inspected"] is False
 
 
@@ -381,7 +383,9 @@ def test_scoped_finding_id_parity_and_full_scan_unchanged(tmp_path: Path) -> Non
     assert d_full["scope"] == "full"
     assert d_full["scope_details"] == {
         "mode": "full",
-        "paths": [],
-        "base_ref": None,
         "files_inspected": 2,
+        "untrusted": {
+            "paths": [],
+            "base_ref": None,
+        },
     }

@@ -27,12 +27,22 @@
     "scope_details": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mode", "paths", "base_ref", "files_inspected"],
+      "required": ["mode", "files_inspected", "untrusted"],
       "properties": {
         "mode": { "type": "string", "enum": ["full", "files", "staged", "since"] },
-        "paths": { "type": "array", "items": { "type": "string" } },
-        "base_ref": { "type": ["string", "null"] },
-        "files_inspected": { "type": "integer", "minimum": 0 }
+        "files_inspected": { "type": "integer", "minimum": 0 },
+        "untrusted": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["paths", "base_ref"],
+          "properties": {
+            "paths": {
+              "type": "array",
+              "items": { "type": "string", "maxLength": 512 }
+            },
+            "base_ref": { "type": ["string", "null"], "maxLength": 128 }
+          }
+        }
       }
     },
     "scope_fully_inspected": { "type": "boolean" },
