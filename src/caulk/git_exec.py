@@ -103,6 +103,26 @@ def run_git(
     )
 
 
+def run_git_bytes(
+    repo_path: Path | str,
+    args: Sequence[str],
+    *,
+    timeout: float | None = 10.0,
+    no_pager: bool = True,
+) -> subprocess.CompletedProcess[bytes]:
+    """Execute a synchronous Git command returning raw bytes without shell interpolation."""
+    cmd = build_git_command(repo_path, args, no_pager=no_pager)
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=False,
+        check=False,
+        shell=False,
+        timeout=timeout,
+        env=build_git_env(),
+    )
+
+
 def popen_git(
     repo_path: Path | str,
     args: Sequence[str],

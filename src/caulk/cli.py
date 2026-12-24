@@ -28,6 +28,7 @@ from caulk.baseline import (
     save_baseline,
 )
 from caulk.config import DEFAULT_EXCLUDED_PATTERNS, CaulkConfig, write_default_config
+from caulk.discovery import ScopePathError
 from caulk.history.git import is_git_installed, is_git_repo, parse_blob_size, validate_git_ref
 from caulk.history.scanner import GitHistoryScanner
 from caulk.logs.analyzer import LogAnalyzer
@@ -416,6 +417,27 @@ def scan_command(
             help="Maximum findings in --format agent output (0 = unlimited).",
         ),
     ] = 100,
+    files: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--files",
+            help="Scan only the specified repo-relative file paths (repeatable).",
+        ),
+    ] = None,
+    staged: Annotated[
+        bool,
+        typer.Option(
+            "--staged",
+            help="Scan only Git staged (index) file contents.",
+        ),
+    ] = False,
+    since: Annotated[
+        str | None,
+        typer.Option(
+            "--since",
+            help="Scan only files changed since the given Git ref.",
+        ),
+    ] = None,
 ) -> None:
     """Scan a project directory for security vulnerabilities and misconfigurations."""
     if schema_version not in SUPPORTED_AGENT_SCHEMA_VERSIONS:
@@ -427,6 +449,22 @@ def scan_command(
     if max_findings < 0:
         err_console.print("[bold red]Error:[/bold red] --max-findings must be >= 0.")
         raise typer.Exit(code=EXIT_USAGE_ERROR)
+
+    scope_flags = int(bool(files)) + int(staged) + int(since is not None)
+    if scope_flags > 1:
+        err_console.print(
+            "[bold red]Error:[/bold red] --files, --staged, and --since are mutually exclusive."
+        )
+        raise typer.Exit(code=EXIT_USAGE_ERROR)
+
+    if files:
+        scope_mode = "files"
+    elif staged:
+        scope_mode = "staged"
+    elif since is not None:
+        scope_mode = "since"
+    else:
+        scope_mode = "full"
 
     # 1. Validate target directory
     target_resolved = target.resolve()
@@ -513,7 +551,15 @@ def scan_command(
             no_inline_suppressions=no_inline_suppressions,
             baseline=loaded_baseline,
         )
-        result = scanner.scan(target_resolved)
+        result = scanner.scan(
+            target_resolved,
+            scope_mode=scope_mode,
+            scope_paths=files,
+            scope_base_ref=since,
+        )
+    except ScopePathError as err:
+        err_console.print(f"[bold red]Scope Error:[/bold red] {err}")
+        raise typer.Exit(code=EXIT_USAGE_ERROR) from err
     except Exception as err:
         err_console.print(f"[bold red]Scanner Execution Error:[/bold red] {err}")
         raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err

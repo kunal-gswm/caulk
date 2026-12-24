@@ -195,6 +195,7 @@ def _build_static_summary(
     include_low: bool,
     whole_repo_inspected: bool,
     scope_fully_inspected: bool,
+    scope: str = "full",
 ) -> str:
     visible_total = counts["critical"] + counts["high"] + counts["medium"]
     if include_low:
@@ -224,7 +225,12 @@ def _build_static_summary(
         if detail
         else f"{visible_total} findings in scope"
     )
-    if not scope_fully_inspected:
+    if scope == "partial":
+        if not scope_fully_inspected:
+            tail = "only the requested scope was targeted; scope was not fully inspected; whole repository was not inspected."
+        else:
+            tail = "only the requested scope was inspected; whole repository was not inspected."
+    elif not scope_fully_inspected:
         tail = "scope was not fully inspected."
     elif whole_repo_inspected:
         tail = "whole repo inspected."
@@ -409,23 +415,33 @@ def generate_agent_dict(
             }
         )
 
-    nc_counts, nc_list, scope_fully_inspected, has_non_binary_skip = _build_not_checked(
-        result.not_checked_records, extra_literals=scan_wide_sorted
-    )
-    # Parity guard with ScanResult.summary.is_complete when scope == "full"
-    if scope == "full":
-        scope_fully_inspected = bool(result.summary.is_complete)
-
-    whole_repo_inspected = scope == "full" and scope_fully_inspected and not has_non_binary_skip
-
-    details = (
-        dict(scope_details)
-        if scope_details is not None
-        else {
+    effective_scope = scope
+    effective_details: dict[str, Any]
+    if scope_details is not None:
+        effective_details = dict(scope_details)
+    elif result._scope_mode != "full":
+        effective_scope = "partial"
+        effective_details = {
+            "mode": result._scope_mode,
+            "paths": list(result._scope_paths),
+            "base_ref": result._scope_base_ref,
+        }
+    else:
+        effective_details = {
             "mode": "full",
             "paths": [],
             "base_ref": None,
         }
+
+    nc_counts, nc_list, scope_fully_inspected, has_non_binary_skip = _build_not_checked(
+        result.not_checked_records, extra_literals=scan_wide_sorted
+    )
+    # Parity guard with ScanResult.summary.is_complete when scope == "full"
+    if effective_scope == "full":
+        scope_fully_inspected = bool(result.summary.is_complete)
+
+    whole_repo_inspected = (
+        effective_scope == "full" and scope_fully_inspected and not has_non_binary_skip
     )
 
     summary = _build_static_summary(
@@ -433,13 +449,14 @@ def generate_agent_dict(
         include_low=include_low,
         whole_repo_inspected=whole_repo_inspected,
         scope_fully_inspected=scope_fully_inspected,
+        scope=effective_scope,
     )
 
     return {
         "schema_version": schema_version,
         "caulk_version": result.caulk_version,
-        "scope": scope,
-        "scope_details": details,
+        "scope": effective_scope,
+        "scope_details": effective_details,
         "scope_fully_inspected": scope_fully_inspected,
         "whole_repo_inspected": whole_repo_inspected,
         "not_checked_counts": nc_counts,
