@@ -1,0 +1,267 @@
+name: Slack Ownership Measurement (Temporary)
+
+on:
+  push:
+    branches:
+      - fix/slack-rule-ownership
+
+jobs:
+  slack-recall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Compare Slack token recall (v0.8.1 vs branch)
+        run: |
+          python - << 'EOF'
+          import json, os, pathlib, random, string, subprocess, tempfile, venv
+
+          clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+          rng = random.Random(2026)
+          d1 = "".join(rng.choices(string.digits, k=12))
+          d2 = "".join(rng.choices(string.digits, k=12))
+          al24 = "".join(rng.choices(string.ascii_letters + string.digits, k=24))
+          al16 = "".join(rng.choices(string.ascii_letters + string.digits, k=16))
+
+          cases = {
+              "xoxb": f'TOK = "xoxb-{d1}-{d2}-{al24}"\n',
+              "xoxp": f'TOK = "xoxp-{d1}-{d2}-{d1}-{al24}"\n',
+              "xoxa": f'TOK = "xoxa-{d1}-{d2}-{al24}"\n',
+              "xoxr": f'TOK = "xoxr-{d1}-{d2}-{al24}"\n',
+              "xapp": f'TOK = "xapp-1-A0123BC-{d1}-{al24}"\n',
+              "webhook": f'TOK = "https://hooks.slack.com/services/T{al16[:9]}/B{al16[:9]}/{al24}"\n',
+              "h2h_alnum_xoxb": f'TOK = "xoxb-{al16[:12]}-{al16[:12]}-{al24}"\n',
+          }
+
+          with tempfile.TemporaryDirectory() as td:
+              root = pathlib.Path(td)
+              sdir = root / "cases"
+              sdir.mkdir()
+              for name, code in cases.items():
+                  (sdir / f"{name}.py").write_text(code, encoding="utf-8")
+
+              out_map = {}
+              for label, pkg in [("v0.8.1", "caulk-security==0.8.1"), ("branch", ".")]:
+                  vd = root / f"venv_{label}"
+                  venv.create(vd, with_pip=True)
+                  subprocess.run([str(vd / "bin/pip"), "install", "-q", pkg], check=True)
+                  out = root / f"{label}.json"
+                  subprocess.run([str(vd / "bin/caulk-security"), "scan", str(sdir), "--offline", "--format", "json", "--output", str(out)], env=clean_env, capture_output=True)
+                  findings = json.loads(out.read_text()).get("findings", [])
+                  by_case = {}
+                  for f in findings:
+                      fn = pathlib.Path(f["file_path"]).stem
+                      by_case.setdefault(fn, []).append((f["rule_id"], f["severity"], f["confidence"]))
+                  out_map[label] = {name: by_case.get(name, []) for name in cases}
+
+              pathlib.Path("slack_recall.json").write_text(json.dumps(out_map, indent=2))
+          EOF
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: slack-own-recall
+          path: slack_recall.json
+
+  multiseed-recall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [v0.8.1, branch]
+        chunk: [v0_4, v5_9, v10_14, v15_19, p2026_2030]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Run multi-seed Round 2 recall (${{ matrix.target }} / ${{ matrix.chunk }})
+        env:
+          PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/src
+        run: |
+          python - << 'EOF'
+          import json, os, pathlib, random, subprocess, tempfile, venv
+          from collections import defaultdict
+          from eval.recall_round2_generator import REPOS, build_planted_cases
+
+          target = "${{ matrix.target }}"
+          chunk = "${{ matrix.chunk }}"
+          chunks = {
+              "v0_4": [(2026, vs) for vs in range(0, 5)],
+              "v5_9": [(2026, vs) for vs in range(5, 10)],
+              "v10_14": [(2026, vs) for vs in range(10, 15)],
+              "v15_19": [(2026, vs) for vs in range(15, 20)],
+              "p2026_2030": [(ps, 0) for ps in range(2026, 2031)],
+          }
+          runs = chunks[chunk]
+          clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+
+          with tempfile.TemporaryDirectory() as td:
+              root = pathlib.Path(td)
+              vd = root / "venv"
+              venv.create(vd, with_pip=True)
+              pkg = "caulk-security==0.8.1" if target == "v0.8.1" else "."
+              subprocess.run([str(vd / "bin/pip"), "install", "-q", pkg], check=True)
+              cli = str(vd / "bin/caulk-security")
+
+              base_repos = {}
+              for idx, (slug, url, sha) in enumerate(REPOS):
+                  rdir = root / f"base_{slug}"
+                  rdir.mkdir()
+                  subprocess.run(["git", "init"], cwd=rdir, check=True, capture_output=True)
+                  subprocess.run(["git", "remote", "add", "origin", url], cwd=rdir, check=True, capture_output=True)
+                  subprocess.run(["git", "fetch", "--depth", "1", "origin", sha], cwd=rdir, check=True, capture_output=True)
+                  subprocess.run(["git", "checkout", "FETCH_HEAD"], cwd=rdir, check=True, capture_output=True)
+                  base_repos[slug] = rdir
+
+              cat_stats = defaultdict(lambda: [0, 0])
+              total_found = 0
+              total_planted = 0
+
+              for p_seed, v_seed in runs:
+                  loc_rng = random.Random(p_seed)
+                  val_rng = random.Random(v_seed)
+                  created = []
+                  planted = []
+                  for idx, (slug, _, _) in enumerate(REPOS):
+                      rdir = base_repos[slug]
+                      for kind, rel, content in build_planted_cases(rdir, loc_rng, val_rng, idx):
+                          fpath = rdir / rel
+                          created.append(fpath)
+                          planted.append((slug, kind, rel))
+                  try:
+                      hits = set()
+                      for slug, rdir in base_repos.items():
+                          out = root / f"scan_{slug}.json"
+                          subprocess.run([cli, "scan", str(rdir), "--offline", "--format", "json", "--output", str(out)], env=clean_env, capture_output=True)
+                          data = json.loads(out.read_text())
+                          for f in data.get("findings", []):
+                              if str(f.get("rule_id", "")).startswith("SEC"):
+                                  hits.add((slug, (f.get("file_path") or "").replace("\\", "/")))
+                      for slug, kind, rel in planted:
+                          cat_stats[kind][1] += 1
+                          total_planted += 1
+                          if (slug, rel) in hits:
+                              cat_stats[kind][0] += 1
+                              total_found += 1
+                  finally:
+                      for fpath in created:
+                          if fpath.exists():
+                              fpath.unlink()
+
+              out_json = {
+                  "target": target,
+                  "chunk": chunk,
+                  "runs": len(runs),
+                  "total_found": total_found,
+                  "total_planted": total_planted,
+                  "category_stats": {k: {"found": v[0], "planted": v[1]} for k, v in sorted(cat_stats.items())},
+              }
+              pathlib.Path(f"multiseed_{target}_{chunk}.json").write_text(json.dumps(out_json, indent=2))
+          EOF
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: slack-own-ms-${{ matrix.target }}-${{ matrix.chunk }}
+          path: multiseed_${{ matrix.target }}_${{ matrix.chunk }}.json
+
+  noise-delta-slack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        include:
+          - {slug: u-locust, repo: locustio/locust, sha: 95cad0ba06979bcaacdcfd595d3bcc7c0567b601, group: unseen}
+          - {slug: u-tautulli, repo: Tautulli/Tautulli, sha: 457b42f3bf32ce13e73c2aef4dc8b7f7a2df3a55, group: unseen}
+          - {slug: u-glances, repo: nicolargo/glances, sha: 5e858c160c67b15bc807d5a55e08bb806e6dd43c, group: unseen}
+          - {slug: u-fastapi-admin, repo: fastapi-admin/fastapi-admin, sha: d89f3f2b9d0315789118eafad20e733371c5cb17, group: unseen}
+          - {slug: u-fastapi-boiler, repo: benavlabs/FastAPI-boilerplate, sha: 2d0ca1a79a09f6b4ec2c23520d6d63496536489a, group: unseen}
+          - {slug: u-fastapi-best, repo: fastapi-practices/fastapi-best-architecture, sha: 399590a844ed03a6890a7518386a51574c9c7bfb, group: unseen}
+          - {slug: u-fastapi-real, repo: nsidnev/fastapi-realworld-example-app, sha: 029eb7781c60d5f563ee8990a0cbfb79b244538c, group: unseen}
+          - {slug: u-wooey, repo: wooey/Wooey, sha: 56370ae795b964a3be17cb84572495a1b493cc09, group: unseen}
+          - {slug: u-addons, repo: mozilla/addons-server, sha: 9274e9453490c9c1e786cb3291f63f0b1f9d06e6, group: unseen}
+          - {slug: u-graphite, repo: graphite-project/graphite-web, sha: 8e4b37db0dd1d3792f0967ba496944b329be7e52, group: unseen}
+          - {slug: u-mongo-express, repo: mongo-express/mongo-express, sha: fda0e900083af6172ac90b01825b26642d92cb4f, group: unseen}
+          - {slug: u-parse-server, repo: parse-community/parse-server, sha: cc2b6620940c0b3ea9d0e736504328a41d6ee60e, group: unseen}
+          - {slug: u-node-boiler, repo: hagopj13/node-express-boilerplate, sha: 179ae84efec61b14206d0305d941daed6c6d07f9, group: unseen}
+          - {slug: u-documenso, repo: documenso/documenso, sha: 1af80278910157ec04783552cfeafd2ce017fbad, group: unseen}
+          - {slug: u-commerce, repo: vercel/commerce, sha: f7521d57d29f0eb3d23c1399cf9bb299d61fcd21, group: unseen}
+          - {slug: r6-pgadmin4, repo: pgadmin-org/pgadmin4, sha: 16dccabb335833484012770ec1674dc9eeef9b90, group: biased_r6}
+          - {slug: r6-microblog, repo: miguelgrinberg/microblog, sha: a975ef64864354867c88e0ed3a17ba7d17dca752, group: biased_r6}
+          - {slug: r6-lemur, repo: Netflix/lemur, sha: 3a3c2c201d42db0eed06e79297eb8dc252c39288, group: biased_r6}
+          - {slug: r6-pyload, repo: pyload/pyload, sha: daaeaeb846522104ffb83d31da233ad9e5e5fb32, group: biased_r6}
+          - {slug: r6-agenta, repo: agenta-ai/agenta, sha: 5fdadf446b7f917d5ab4e593e9404f8d9ff283d8, group: biased_r6}
+          - {slug: r6-openhands, repo: All-Hands-AI/OpenHands, sha: e0e833d08c8694f62eed11fe80cf8715852c5023, group: biased_r6}
+          - {slug: r6-onyx, repo: onyx-dot-app/onyx, sha: 7c278ac42b570bd754264031d6ce1b157055d2b4, group: biased_r6}
+          - {slug: r6-authentik, repo: goauthentik/authentik, sha: e3adcabb1797e3c59a855262bcaacd797835c425, group: biased_r6}
+          - {slug: r6-pretix, repo: pretix/pretix, sha: d30f758242dbcc1ad41b8bf92132ca3690430f41, group: biased_r6}
+          - {slug: r6-horilla, repo: horilla-opensource/horilla, sha: ffffdbd0dd6a2e8e8cea744c3f5300114c1829ea, group: biased_r6}
+          - {slug: r7-superset, repo: apache/superset, sha: c7790dd5d6bb0f6e0061efb2a832c5b745697fcf, group: biased_r7}
+          - {slug: r7-octoprint, repo: OctoPrint/OctoPrint, sha: 7ec56f4b563c3d410651f188ddf71403fae34764, group: biased_r7}
+          - {slug: r7-flasky, repo: miguelgrinberg/flasky, sha: 3beedd640b9146b0bd65c8c2ecf402b01798bc33, group: biased_r7}
+          - {slug: r7-dockerflask, repo: nickjj/docker-flask-example, sha: 28e6389901f3245999ce03be425050313f2a65d7, group: biased_r7}
+          - {slug: r7-polar, repo: polarsource/polar, sha: 118496968abd065dc885d08b5be764f2237018b8, group: biased_r7}
+          - {slug: r7-filecodebox, repo: vastsa/FileCodeBox, sha: 12b3923c7f9bc490d04d4c61e73e96037b023186, group: biased_r7}
+          - {slug: r7-mcpforge, repo: IBM/mcp-context-forge, sha: 569d72bd92b58f6bc2e6e2e912db8bd67dc904be, group: biased_r7}
+          - {slug: r7-jumpserver, repo: jumpserver/jumpserver, sha: 58eaa7f77e42f9b258e94d4cc01803a716e88526, group: biased_r7}
+          - {slug: r7-awx, repo: ansible/awx, sha: 007e21f7c044206716b88dc561dda0871a604a71, group: biased_r7}
+          - {slug: r7-weblate, repo: WeblateOrg/weblate, sha: 68c67d0a7bd53afe9e3fbfb861d0f3be5212aaf8, group: biased_r7}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Compare v0.8.1 vs branch SEC005/SEC009 on ${{ matrix.repo }}
+        run: |
+          python - << 'EOF'
+          import json, os, pathlib, subprocess, tempfile, venv
+
+          repo = "${{ matrix.repo }}"
+          sha = "${{ matrix.sha }}"
+          group = "${{ matrix.group }}"
+          slug = "${{ matrix.slug }}"
+          clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+
+          with tempfile.TemporaryDirectory() as td:
+              root = pathlib.Path(td)
+              v081 = root / "v081"
+              vbr = root / "vbr"
+              venv.create(v081, with_pip=True)
+              venv.create(vbr, with_pip=True)
+              subprocess.run([str(v081 / "bin/pip"), "install", "-q", "caulk-security==0.8.1"], check=True)
+              subprocess.run([str(vbr / "bin/pip"), "install", "-q", "."], check=True)
+
+              rdir = root / "repo"
+              rdir.mkdir()
+              subprocess.run(["git", "init"], cwd=rdir, check=True, capture_output=True)
+              subprocess.run(["git", "remote", "add", "origin", f"https://github.com/{repo}.git"], cwd=rdir, check=True, capture_output=True)
+              subprocess.run(["git", "fetch", "--depth", "1", "origin", sha], cwd=rdir, check=True, capture_output=True)
+              subprocess.run(["git", "checkout", "FETCH_HEAD"], cwd=rdir, check=True, capture_output=True)
+
+              def run_scan(cli):
+                  out = root / f"{pathlib.Path(cli).parent.parent.name}.json"
+                  subprocess.run([cli, "scan", str(rdir), "--no-config", "--offline", "--format", "json", "--output", str(out)], env=clean_env, capture_output=True)
+                  findings = json.loads(out.read_text()).get("findings", []) if out.exists() else []
+                  return [f for f in findings if f.get("rule_id") in ("SEC005", "SEC009")]
+
+              f081 = run_scan(str(v081 / "bin/caulk-security"))
+              fbr = run_scan(str(vbr / "bin/caulk-security"))
+
+              def key(f):
+                  return (f.get("rule_id"), f.get("severity"), (f.get("file_path") or "").replace("\\", "/"), int(f.get("line_number") or 0))
+
+              s081 = {key(f) for f in f081}
+              sbr = {key(f) for f in fbr}
+              removed = [{"rule_id": k[0], "severity": k[1], "path": k[2], "line": k[3]} for k in sorted(s081 - sbr)]
+              added = [{"rule_id": k[0], "severity": k[1], "path": k[2], "line": k[3]} for k in sorted(sbr - s081)]
+
+              res = {"repo": repo, "sha": sha, "group": group, "v081_count": len(f081), "branch_count": len(fbr), "removed": removed, "added": added}
+              pathlib.Path(f"slack_noise_{slug}.json").write_text(json.dumps(res, indent=2))
+          EOF
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: slack-own-noise-${{ matrix.slug }}
+          path: slack_noise_${{ matrix.slug }}.json

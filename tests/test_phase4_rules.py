@@ -77,11 +77,11 @@ def parse_payload(request, raw_yaml):
 
 def test_sec009_provider_tokens_positive_negative_and_redaction(tmp_path: Path) -> None:
     stripe_tok = "sk_" + "live_" + "1234567890abcdefghijklmnop"
-    slack_tok = "xox" + "b-123456789012-1234567890123-AbCdEfGhIjKlMnOp"
     npm_tok = "npm_" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    openai_tok = "sk-" + "proj-" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     content = (
         f'STRIPE_KEY = "{stripe_tok}"\n'
-        f'SLACK_BOT = "{slack_tok}"\n'
+        f'OPENAI_KEY = "{openai_tok}"\n'
         f'NPM_TOKEN = "{npm_tok}"\n'
         'SAFE_TEST = "sk_test_1234567890abcdefghijklmnop"\n'
     )
@@ -97,7 +97,7 @@ def test_sec009_provider_tokens_positive_negative_and_redaction(tmp_path: Path) 
     for finding in findings:
         assert finding.rule_id == "SEC009"
         assert stripe_tok not in finding.evidence
-        assert slack_tok not in finding.evidence
+        assert openai_tok not in finding.evidence
         assert npm_tok not in finding.evidence
 
 
