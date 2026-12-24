@@ -690,3 +690,32 @@ def test_agent_scan_wide_cross_file_redaction(tmp_path: Path) -> None:
     out_low = generate_agent_report(res, root_path=tmp_path, include_low=True, max_findings=0)
     assert shared_secret not in out_def
     assert shared_secret not in out_low
+
+
+def test_agent_anchor_and_path_redaction_keeps_finding_id_stable(tmp_path: Path) -> None:
+    """Token-shaped YAML/JSON keys flagged by SEC rules are redacted in anchor/path while keeping finding_id stable."""
+    import secrets
+
+    from caulk.finding_id import assign_finding_ids
+    from caulk.scanner import CaulkScanner
+
+    tok_key = f"ghp_{secrets.token_hex(18)}"
+    yaml_file = tmp_path / "src" / "cfg.yaml"
+    yaml_file.parent.mkdir(parents=True, exist_ok=True)
+    yaml_file.write_text(f'tokens:\n  "{tok_key}": true\n', encoding="utf-8")
+
+    res = CaulkScanner().scan(tmp_path)
+    sec_findings = [f for f in res.findings if f.category == FindingCategory.SECRET]
+    assert sec_findings
+    expected_ids = assign_finding_ids(sec_findings, root_path=tmp_path)
+
+    out_low = generate_agent_report(res, root_path=tmp_path, include_low=True, max_findings=0)
+    assert tok_key not in out_low
+    parsed = json.loads(out_low)
+    for af in parsed["findings"]:
+        assert tok_key not in af["untrusted"]["anchor"]
+        assert tok_key not in af["untrusted"]["path"]
+        assert tok_key not in af["untrusted"]["evidence"]
+    # finding_id must stay identical to pre-redaction anchored id
+    sec_out_ids = {af["finding_id"] for af in parsed["findings"] if af["category"] == "SECRET"}
+    assert sec_out_ids == {fid for _, fid in expected_ids}

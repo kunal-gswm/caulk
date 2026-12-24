@@ -100,6 +100,26 @@ def _extract_secret_literals(rule_id: str, raw: str) -> list[str]:
     return vals
 
 
+def redact_agent_untrusted_field(
+    text: str,
+    max_len: int,
+    *,
+    extra_literals: Sequence[str] | None = None,
+) -> str:
+    """Apply universal secret redaction and control-char sanitization to anchor/path fields."""
+    redacted = sanitize_evidence(text)
+    redacted = _AWS_REDACTED_RE.sub(r"\1[REDACTED]", redacted)
+    redacted = _SLACK_TOKEN_RE.sub(r"\1[REDACTED_SLACK_TOKEN]", redacted)
+    redacted = _URI_CREDS_RE.sub(r"\1[REDACTED]@", redacted)
+    redacted = _INLINE_SECRET_KV_RE.sub(r'\1\2"[REDACTED]"', redacted)
+    redacted = _INLINE_PLAIN_KV_RE.sub(r"\1=[REDACTED]", redacted)
+    if extra_literals:
+        for lit in extra_literals:
+            if lit in redacted:
+                redacted = redacted.replace(lit, "[REDACTED]")
+    return sanitize_agent_untrusted(redacted, max_len)
+
+
 def redact_agent_evidence(
     evidence: str,
     rule_id: str,
@@ -191,6 +211,8 @@ def _build_static_summary(
 
 def _build_not_checked(
     records: Sequence[Mapping[str, Any]],
+    *,
+    extra_literals: Sequence[str] | None = None,
 ) -> tuple[dict[str, int], list[dict[str, Any]], bool, bool]:
     counts: dict[str, int] = dict.fromkeys(_NOT_CHECKED_CATEGORIES, 0)
     by_cat: dict[str, list[dict[str, Any]]] = {cat: [] for cat in _NOT_CHECKED_CATEGORIES}
@@ -206,9 +228,10 @@ def _build_not_checked(
                 "reason": str(rec.get("reason", "unknown")),
                 "affects_scope_completeness": bool(rec.get("affects_scope_completeness", False)),
                 "untrusted": {
-                    "path": sanitize_agent_untrusted(
+                    "path": redact_agent_untrusted_field(
                         normalize_repo_path(str(rec.get("path", ""))) or ".",
                         MAX_PATH_CHARS,
+                        extra_literals=extra_literals,
                     )
                 },
             }
@@ -333,6 +356,7 @@ def generate_agent_dict(
     for f, fid, anchor in sliced:
         why, triage_hints, fix_hint = _static_guidance(f.rule_id, f)
         norm_p = normalize_repo_path(f.file_path)
+        file_literals = literals_by_file.get(norm_p, scan_wide_sorted)
         findings_out.append(
             {
                 "finding_id": fid,
@@ -346,19 +370,23 @@ def generate_agent_dict(
                 "triage_hints": triage_hints,
                 "fix_hint": fix_hint,
                 "untrusted": {
-                    "path": sanitize_agent_untrusted(norm_p, MAX_PATH_CHARS),
-                    "anchor": sanitize_agent_untrusted(anchor, MAX_ANCHOR_CHARS),
+                    "path": redact_agent_untrusted_field(
+                        norm_p, MAX_PATH_CHARS, extra_literals=file_literals
+                    ),
+                    "anchor": redact_agent_untrusted_field(
+                        anchor, MAX_ANCHOR_CHARS, extra_literals=file_literals
+                    ),
                     "evidence": redact_agent_evidence(
                         f.evidence,
                         f.rule_id,
-                        extra_literals=literals_by_file.get(norm_p, scan_wide_sorted),
+                        extra_literals=file_literals,
                     ),
                 },
             }
         )
 
     nc_counts, nc_list, scope_fully_inspected, has_non_binary_skip = _build_not_checked(
-        result.not_checked_records
+        result.not_checked_records, extra_literals=scan_wide_sorted
     )
     # Parity guard with ScanResult.summary.is_complete when scope == "full"
     if scope == "full":
