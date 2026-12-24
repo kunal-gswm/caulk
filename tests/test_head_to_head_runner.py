@@ -18,7 +18,7 @@ def test_head_to_head_plants_realistic_slack_token_and_nonrealistic_negative(
     tmp_path: pathlib.Path,
 ) -> None:
     planted = _plant_round1_secrets(tmp_path, secrets.SystemRandom())
-    by_name = {name: rel for name, rel in planted}
+    by_name = dict(planted)
 
     assert "slack_token" in by_name
     assert "slack_token_non_realistic_alnum" in by_name
