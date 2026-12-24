@@ -764,6 +764,7 @@ class PythonASTSecurityAnalyzer:
         self._seen_deser_calls: set[tuple[int, int]] = set()
         self._sql_finding_by_key: dict[tuple[int, int], Finding] = {}
         self._shell_finding_by_key: dict[tuple[int, int], Finding] = {}
+        self._code_finding_by_key: dict[tuple[int, int], Finding] = {}
         self._deser_finding_by_key: dict[tuple[int, int], Finding] = {}
         self._param_vars: set[str] = set()
         self._param_sql_vars: set[str] = set()
@@ -1882,7 +1883,7 @@ class PythonASTSecurityAnalyzer:
         request_names: set[str],
         argv_names: set[str],
     ) -> None:
-        """Evaluate if call passes tainted input to eval() or exec()."""
+        """Evaluate if call passes tainted or non-constant input to eval(), exec(), or compile()."""
         target_mod: str | None = None
         target_func: str | None = None
 
@@ -1896,20 +1897,38 @@ class PythonASTSecurityAnalyzer:
             target_mod = module_aliases.get(call.func.value.id, call.func.value.id)
             target_func = call.func.attr
 
-        if target_func not in ("eval", "exec"):
+        if target_func not in ("eval", "exec", "compile"):
             return
         if target_mod not in (None, "", "builtins"):
             return
 
-        code_arg = call.args[0] if call.args else None
-        if code_arg is None or not is_expr_tainted(
+        code_arg: ast.AST | None = call.args[0] if call.args else None
+        if code_arg is None:
+            for kw in call.keywords:
+                if kw.arg == "source":
+                    code_arg = kw.value
+                    break
+        if code_arg is None:
+            return
+
+        is_tainted = is_expr_tainted(
             code_arg, tainted_vars, request_names, argv_names, module_aliases
-        ):
+        )
+        is_const = isinstance(code_arg, ast.Constant)
+        if not is_tainted and is_const:
             return
 
         col_offset = getattr(call, "col_offset", 0)
         call_key = (call.lineno, col_offset)
-        if call_key in self._seen_code_calls:
+        existing_code = self._code_finding_by_key.get(call_key)
+        if existing_code is not None:
+            if is_tainted and existing_code.severity == Severity.MEDIUM:
+                idx = self.code_findings.index(existing_code)
+                upgraded_code = dataclasses.replace(
+                    existing_code, severity=Severity.CRITICAL, confidence=Confidence.HIGH
+                )
+                self.code_findings[idx] = upgraded_code
+                self._code_finding_by_key[call_key] = upgraded_code
             return
         self._seen_code_calls.add(call_key)
 
@@ -1920,37 +1939,37 @@ class PythonASTSecurityAnalyzer:
             line_number=call.lineno,
             identity_hint=f"col:{col_offset}",
         )
-        self.code_findings.append(
-            Finding(
-                rule_id="SAST003",
-                title="Python Code Injection via eval/exec",
-                description=(
-                    f"Unsanitized dynamic value passed to {target_func}(), enabling arbitrary Python code execution."
-                ),
-                severity=Severity.CRITICAL,
-                confidence=Confidence.HIGH,
-                category=FindingCategory.SAST,
-                file_path=self.file.rel_path,
-                line_number=call.lineno,
-                evidence=evidence,
-                impact=(
-                    "An attacker can execute arbitrary Python code in the application process, "
-                    "compromising the host, secrets, and connected databases."
-                ),
-                remediation=(
-                    "Avoid eval() and exec() on untrusted input. Use ast.literal_eval() for safe "
-                    "data parsing, or explicit dispatch tables/parsers."
-                ),
-                references=[
-                    "https://cwe.mitre.org/data/definitions/95.html",
-                    "https://docs.python.org/3/library/ast.html#ast.literal_eval",
-                ],
-                fingerprint=fp,
-                detected_by="caulk-engine",
-                column=col_offset,
-                content=self._normalized_content(call),
-            )
+        code_finding = Finding(
+            rule_id="SAST003",
+            title="Python Code Injection via eval/exec",
+            description=(
+                f"Unsanitized dynamic value passed to {target_func}(), enabling arbitrary Python code execution."
+            ),
+            severity=Severity.CRITICAL if is_tainted else Severity.MEDIUM,
+            confidence=Confidence.HIGH if is_tainted else Confidence.MEDIUM,
+            category=FindingCategory.SAST,
+            file_path=self.file.rel_path,
+            line_number=call.lineno,
+            evidence=evidence,
+            impact=(
+                "An attacker can execute arbitrary Python code in the application process, "
+                "compromising the host, secrets, and connected databases."
+            ),
+            remediation=(
+                "Avoid eval() and exec() on untrusted input. Use ast.literal_eval() for safe "
+                "data parsing, or explicit dispatch tables/parsers."
+            ),
+            references=[
+                "https://cwe.mitre.org/data/definitions/95.html",
+                "https://docs.python.org/3/library/ast.html#ast.literal_eval",
+            ],
+            fingerprint=fp,
+            detected_by="caulk-engine",
+            column=col_offset,
+            content=self._normalized_content(call),
         )
+        self._code_finding_by_key[call_key] = code_finding
+        self.code_findings.append(code_finding)
 
     def _is_local_safe_yaml_loader(
         self,
