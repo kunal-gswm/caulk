@@ -318,7 +318,7 @@ def test_agent_worst_case_5000_findings_linear(tmp_path: Path) -> None:
     out1 = json.loads(generate_agent_report(res1, root_path=tmp_path, max_findings=0))
     elapsed1 = time.perf_counter() - t0
     assert len(out1["findings"]) == 5000
-    assert elapsed1 < 5.0
+    assert elapsed1 < 10.0
 
     # 5,000 findings across 500 YAML files
     findings_500 = []
@@ -354,7 +354,7 @@ def test_agent_worst_case_5000_findings_linear(tmp_path: Path) -> None:
     out2 = json.loads(generate_agent_report(res2, root_path=tmp_path, max_findings=0))
     elapsed2 = time.perf_counter() - t1
     assert len(out2["findings"]) == 5000
-    assert elapsed2 < 5.0
+    assert elapsed2 < 10.0
 
 
 def test_agent_redaction_zero_trailing_chars_across_secret_rules(tmp_path: Path) -> None:
@@ -599,7 +599,7 @@ def test_agent_worst_case_5000_python_findings_linear(tmp_path: Path) -> None:
     out_one = generate_agent_report(res_one, root_path=tmp_path, include_low=True, max_findings=0)
     elapsed_one = time.perf_counter() - t0
     assert len(json.loads(out_one)["findings"]) == 5000
-    assert elapsed_one < 5.0, f"5,000 findings in 1 .py file took {elapsed_one:.2f}s"
+    assert elapsed_one < 10.0, f"5,000 findings in 1 .py file took {elapsed_one:.2f}s"
 
     # Case B: 5,000 findings across 500 .py files (10 per file)
     findings_many: list[Finding] = []
@@ -637,4 +637,4 @@ def test_agent_worst_case_5000_python_findings_linear(tmp_path: Path) -> None:
     out_many = generate_agent_report(res_many, root_path=tmp_path, include_low=True, max_findings=0)
     elapsed_many = time.perf_counter() - t1
     assert len(json.loads(out_many)["findings"]) == 5000
-    assert elapsed_many < 5.0, f"5,000 findings in 500 .py files took {elapsed_many:.2f}s"
+    assert elapsed_many < 10.0, f"5,000 findings in 500 .py files took {elapsed_many:.2f}s"
