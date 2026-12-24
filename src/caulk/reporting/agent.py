@@ -12,6 +12,7 @@ from caulk.finding_id import assign_finding_ids_and_anchors
 from caulk.models import Finding, FindingCategory, ScanResult, Severity, normalize_repo_path
 from caulk.redaction import sanitize_evidence
 from caulk.rule_metadata import get_rule_metadata
+from caulk.rules.secrets import is_placeholder_string
 
 AGENT_SCHEMA_VERSION = "1.0"
 SUPPORTED_AGENT_SCHEMA_VERSIONS = ("1.0",)
@@ -303,6 +304,7 @@ def generate_agent_dict(
         truncated = False
 
     seen_by_file: dict[str, set[str]] = {}
+    scan_wide_set: set[str] = set()
     for f in result.findings:
         if f.category != FindingCategory.SECRET or not f.content:
             continue
@@ -311,10 +313,16 @@ def generate_agent_dict(
         if lits:
             bucket = seen_by_file.setdefault(norm_p, set())
             for lit in lits:
+                if is_placeholder_string(lit):
+                    continue
                 if len(lit) >= 6:
                     bucket.add(lit)
+                if len(lit) >= 12:
+                    scan_wide_set.add(lit)
+    scan_wide_sorted = sorted(scan_wide_set, key=len, reverse=True)
     literals_by_file: dict[str, list[str]] = {
-        norm_p: sorted(bucket, key=len, reverse=True) for norm_p, bucket in seen_by_file.items()
+        norm_p: sorted(bucket | scan_wide_set, key=len, reverse=True)
+        for norm_p, bucket in seen_by_file.items()
     }
 
     findings_out: list[dict[str, Any]] = []
@@ -339,7 +347,7 @@ def generate_agent_dict(
                     "evidence": redact_agent_evidence(
                         f.evidence,
                         f.rule_id,
-                        extra_literals=literals_by_file.get(norm_p),
+                        extra_literals=literals_by_file.get(norm_p, scan_wide_sorted),
                     ),
                 },
             }

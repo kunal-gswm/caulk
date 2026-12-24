@@ -638,3 +638,55 @@ def test_agent_worst_case_5000_python_findings_linear(tmp_path: Path) -> None:
     elapsed_many = time.perf_counter() - t1
     assert len(json.loads(out_many)["findings"]) == 5000
     assert elapsed_many < 10.0, f"5,000 findings in 500 .py files took {elapsed_many:.2f}s"
+
+
+def test_agent_scan_wide_cross_file_redaction(tmp_path: Path) -> None:
+    """A secret literal (>=12 chars) from a.py must also be redacted in b.yaml's CFG/SAST evidence."""
+    import secrets
+
+    shared_secret = f"CrossFile_{secrets.token_hex(8)}_Val"
+    (tmp_path / "a.py").write_text(f'api_key = "{shared_secret}"\n', encoding="utf-8")
+    (tmp_path / "b.yaml").write_text(
+        f'command: ["sh", "-c", "curl -H X-Auth:{shared_secret} https://example.com"]\n',
+        encoding="utf-8",
+    )
+
+    findings = [
+        Finding(
+            rule_id="SEC007",
+            title="Hardcoded API Key",
+            description="Hardcoded",
+            severity=Severity.MEDIUM,
+            confidence=Confidence.MEDIUM,
+            category=FindingCategory.SECRET,
+            file_path="a.py",
+            line_number=1,
+            evidence=f'api_key = "{shared_secret}"',
+            impact="i",
+            remediation="r",
+            content=shared_secret,
+        ),
+        Finding(
+            rule_id="CFG003",
+            title="Config",
+            description="Config",
+            severity=Severity.MEDIUM,
+            confidence=Confidence.MEDIUM,
+            category=FindingCategory.CONFIGURATION,
+            file_path="b.yaml",
+            line_number=1,
+            evidence=f'command: ["sh", "-c", "curl -H X-Auth:{shared_secret} https://example.com"]',
+            impact="i",
+            remediation="r",
+        ),
+    ]
+    res = ScanResult(
+        caulk_version="0.8.1",
+        target_path=str(tmp_path),
+        findings=findings,
+        summary=ScanSummary(files_scanned=2, total_findings=2),
+    )
+    out_def = generate_agent_report(res, root_path=tmp_path, include_low=False, max_findings=0)
+    out_low = generate_agent_report(res, root_path=tmp_path, include_low=True, max_findings=0)
+    assert shared_secret not in out_def
+    assert shared_secret not in out_low
