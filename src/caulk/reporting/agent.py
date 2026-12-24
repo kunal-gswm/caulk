@@ -37,10 +37,10 @@ _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 _AWS_REDACTED_RE = re.compile(r"(AKIA|ASIA)(?:\*{4,}[0-9A-Z]*|[0-9A-Z]{16})")
 _SLACK_TOKEN_RE = re.compile(r"\b(xox[bpora]-|xapp-)[^\s\"'`]+")
-_URI_CREDS_RE = re.compile(r"(://)[^\s\"'`<>]+@")
+_URI_CREDS_RE = re.compile(r"(://)[^\s<>]+@")
 _SEC007_ASSIGN_RE = re.compile(r"^([^:=]{1,120}[:=]\s*).*$")
 _INLINE_SECRET_KV_RE = re.compile(
-    r"""(?i)\b(pw|pwd|passwd|password|secret|token|api_key|apikey|auth_token|client_secret)\s*([=:])\s*(['"])([^'"\r\n]{1,120})\3"""
+    r"""(?i)\b(pw|pwd|passwd|password|secret|token|api_key|apikey|auth_token|client_secret)\s*([=:])\s*(?:"([^"\r\n]{1,120})"|'([^'\r\n]{1,120})')"""
 )
 _INLINE_PLAIN_KV_RE = re.compile(r"""(?i)\b(pw|pwd|passwd|password)\s*=\s*([^\s'",&;]{2,64})""")
 
@@ -58,7 +58,54 @@ def sanitize_agent_untrusted(text: str, max_len: int) -> str:
     return cleaned
 
 
-def redact_agent_evidence(evidence: str, rule_id: str) -> str:
+def _extract_secret_literals(rule_id: str, raw: str) -> list[str]:
+    """Extract matched secret literals from a SECRET finding for same-file redaction."""
+    if not raw:
+        return []
+    vals: list[str] = []
+    if rule_id == "SEC001":
+        body = [
+            ln.strip()
+            for ln in raw.splitlines()
+            if ln.strip() and not ln.strip().startswith("-----")
+        ]
+        vals.extend(body)
+        if len(body) > 1:
+            vals.append("".join(body))
+    elif rule_id in ("SEC002", "SEC003", "SEC004", "SEC005", "SEC009"):
+        s = raw.strip()
+        vals.append(s)
+        if rule_id == "SEC002" and len(s) > 4:
+            vals.append(s[4:])
+        elif rule_id == "SEC003":
+            for p in ("github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"):
+                if s.startswith(p):
+                    vals.append(s[len(p) :])
+                    break
+    elif rule_id == "SEC006":
+        s = raw.strip()
+        vals.append(s)
+        m = re.search(r"://[^:/@\s]+:([^\s<>]+)@", s)
+        if m:
+            vals.append(m.group(1))
+    elif rule_id in ("SEC007", "SEC008"):
+        for ln in raw.splitlines():
+            m = re.search(r"""[:=]\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s'"#\r\n]+))""", ln)
+            if m:
+                val = (m.group(1) or m.group(2) or m.group(3) or "").strip()
+            else:
+                val = ln.strip().strip("'\"")
+            if val and val.lower() not in ("true", "false", "null", "none", "undefined"):
+                vals.append(val)
+    return vals
+
+
+def redact_agent_evidence(
+    evidence: str,
+    rule_id: str,
+    *,
+    extra_literals: Sequence[str] | None = None,
+) -> str:
     """Apply universal secret redaction across every category per RFC §8."""
     if rule_id == "SEC001":
         return "[REDACTED_PRIVATE_KEY]"
@@ -78,8 +125,12 @@ def redact_agent_evidence(evidence: str, rule_id: str) -> str:
         else:
             redacted = "[REDACTED]"
     # Mask inline literal passwords/tokens even in SAST/CONFIG/WEB/LOGS lines
-    redacted = _INLINE_SECRET_KV_RE.sub(r"\1\2\3[REDACTED]\3", redacted)
+    redacted = _INLINE_SECRET_KV_RE.sub(r'\1\2"[REDACTED]"', redacted)
     redacted = _INLINE_PLAIN_KV_RE.sub(r"\1=[REDACTED]", redacted)
+    if extra_literals:
+        for lit in extra_literals:
+            if lit in redacted:
+                redacted = redacted.replace(lit, "[REDACTED]")
     return sanitize_agent_untrusted(redacted, MAX_EVIDENCE_CHARS)
 
 
@@ -251,9 +302,25 @@ def generate_agent_dict(
         findings_omitted = 0
         truncated = False
 
+    seen_by_file: dict[str, set[str]] = {}
+    for f in result.findings:
+        if f.category != FindingCategory.SECRET or not f.content:
+            continue
+        norm_p = normalize_repo_path(f.file_path)
+        lits = _extract_secret_literals(f.rule_id, f.content)
+        if lits:
+            bucket = seen_by_file.setdefault(norm_p, set())
+            for lit in lits:
+                if len(lit) >= 6:
+                    bucket.add(lit)
+    literals_by_file: dict[str, list[str]] = {
+        norm_p: sorted(bucket, key=len, reverse=True) for norm_p, bucket in seen_by_file.items()
+    }
+
     findings_out: list[dict[str, Any]] = []
     for f, fid, anchor in sliced:
         why, triage_hints, fix_hint = _static_guidance(f.rule_id, f)
+        norm_p = normalize_repo_path(f.file_path)
         findings_out.append(
             {
                 "finding_id": fid,
@@ -267,11 +334,13 @@ def generate_agent_dict(
                 "triage_hints": triage_hints,
                 "fix_hint": fix_hint,
                 "untrusted": {
-                    "path": sanitize_agent_untrusted(
-                        normalize_repo_path(f.file_path), MAX_PATH_CHARS
-                    ),
+                    "path": sanitize_agent_untrusted(norm_p, MAX_PATH_CHARS),
                     "anchor": sanitize_agent_untrusted(anchor, MAX_ANCHOR_CHARS),
-                    "evidence": redact_agent_evidence(f.evidence, f.rule_id),
+                    "evidence": redact_agent_evidence(
+                        f.evidence,
+                        f.rule_id,
+                        extra_literals=literals_by_file.get(norm_p),
+                    ),
                 },
             }
         )

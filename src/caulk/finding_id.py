@@ -65,8 +65,10 @@ _PUBLIC_PROVIDER_PREFIXES: tuple[str, ...] = (
 class _PyFileIndex:
     """Cached AST helpers for a single Python source file."""
 
-    scopes: tuple[tuple[int, int, str], ...]
-    calls_and_exprs: tuple[tuple[int, int, int, int, str], ...]
+    scope_by_line: dict[int, str]
+    calls_by_line: dict[int, list[tuple[int, int, int, int, ast.Call]]]
+    long_calls: tuple[tuple[int, int, int, int, ast.Call], ...]
+    expr_hash_cache: dict[int, str]
     var_names_by_line: dict[int, str]
 
 
@@ -76,8 +78,9 @@ def _build_py_index(text: str) -> _PyFileIndex | None:
     except SyntaxError:
         return None
 
-    scopes: list[tuple[int, int, str]] = []
-    calls_and_exprs: list[tuple[int, int, int, int, str]] = []
+    scope_by_line: dict[int, str] = {}
+    calls_by_line: dict[int, list[tuple[int, int, int, int, ast.Call]]] = {}
+    long_calls: list[tuple[int, int, int, int, ast.Call]] = []
     var_names: dict[int, str] = {}
 
     def _target_name(node: ast.AST) -> str:
@@ -97,7 +100,8 @@ def _build_py_index(text: str) -> _PyFileIndex | None:
             qual = ".".join(new_parts)
             start = getattr(node, "lineno", 0)
             end = getattr(node, "end_lineno", start) or start
-            scopes.append((start, end, qual))
+            for ln in range(start, end + 1):
+                scope_by_line[ln] = qual
             for child in ast.iter_child_nodes(node):
                 _visit(child, new_parts)
             return
@@ -116,28 +120,30 @@ def _build_py_index(text: str) -> _PyFileIndex | None:
                 var_names[ln] = node.arg
 
         if isinstance(node, ast.Call) and hasattr(node, "lineno"):
-            try:
-                norm = " ".join(ast.unparse(node).split())
-            except Exception:
-                norm = ""
-            if norm:
-                calls_and_exprs.append(
-                    (
-                        node.lineno,
-                        getattr(node, "col_offset", 0),
-                        getattr(node, "end_lineno", node.lineno) or node.lineno,
-                        getattr(node, "end_col_offset", 0) or 0,
-                        norm,
-                    )
-                )
+            start_ln = node.lineno
+            end_ln = getattr(node, "end_lineno", start_ln) or start_ln
+            entry = (
+                start_ln,
+                getattr(node, "col_offset", 0),
+                end_ln,
+                getattr(node, "end_col_offset", 0) or 0,
+                node,
+            )
+            if end_ln - start_ln <= 200:
+                for ln in range(start_ln, end_ln + 1):
+                    calls_by_line.setdefault(ln, []).append(entry)
+            else:
+                long_calls.append(entry)
 
         for child in ast.iter_child_nodes(node):
             _visit(child, scope_parts)
 
     _visit(tree, [])
     return _PyFileIndex(
-        scopes=tuple(scopes),
-        calls_and_exprs=tuple(calls_and_exprs),
+        scope_by_line=scope_by_line,
+        calls_by_line=calls_by_line,
+        long_calls=tuple(long_calls),
+        expr_hash_cache={},
         var_names_by_line=var_names,
     )
 
@@ -145,15 +151,7 @@ def _build_py_index(text: str) -> _PyFileIndex | None:
 def _enclosing_py_anchor(index: _PyFileIndex | None, line_number: int | None) -> str:
     if index is None or line_number is None:
         return "<module>"
-    best_span: int | None = None
-    best_qual = "<module>"
-    for start, end, qual in index.scopes:
-        if start <= line_number <= end:
-            span = end - start
-            if best_span is None or span <= best_span:
-                best_span = span
-                best_qual = qual
-    return best_qual
+    return index.scope_by_line.get(line_number, "<module>")
 
 
 def _py_expr_hash(
@@ -163,7 +161,12 @@ def _py_expr_hash(
     fallback_text: str,
 ) -> str:
     if index is not None and line_number is not None:
-        candidates = [item for item in index.calls_and_exprs if item[0] <= line_number <= item[2]]
+        candidates = index.calls_by_line.get(line_number, [])
+        if index.long_calls:
+            candidates = [
+                *candidates,
+                *(item for item in index.long_calls if item[0] <= line_number <= item[2]),
+            ]
         if candidates:
             # Prefer exact line+col match, else innermost span on that line.
             exact = [c for c in candidates if c[0] == line_number and c[1] == column]
@@ -175,7 +178,18 @@ def _py_expr_hash(
                     key=lambda c: (abs(c[0] - line_number), c[2] - c[0], c[1]),
                 )
             )
-            return _sha256_norm(chosen[4])
+            node_id = id(chosen[4])
+            cached = index.expr_hash_cache.get(node_id)
+            if cached is not None:
+                return cached
+            try:
+                norm = " ".join(ast.unparse(chosen[4]).split())
+            except Exception:
+                norm = ""
+            if norm:
+                h = _sha256_norm(norm)
+                index.expr_hash_cache[node_id] = h
+                return h
     return _sha256_norm(fallback_text)
 
 

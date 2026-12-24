@@ -477,3 +477,164 @@ def test_agent_redaction_zero_trailing_chars_across_secret_rules(tmp_path: Path)
     assert "zQ9mKp2xL7vN4wR8tY3b" not in out
     assert "xyz" not in out
     assert "[REDACTED_PROVIDER_TOKEN]" in out
+
+
+def test_agent_synthetic_leak_audit(tmp_path: Path) -> None:
+    """Committed synthetic leak audit across tricky passwords, long names, comments, and cross-category reuse."""
+    import re
+    import secrets
+
+    from caulk.models import FindingCategory
+    from caulk.scanner import CaulkScanner
+
+    # Runtime-generated synthetic secrets (never real secrets)
+    pw_special = f"p@{secrets.token_hex(4)}/w:{secrets.token_hex(4)}'q"
+    pw_double_quote = f'd@{secrets.token_hex(4)}/w:{secrets.token_hex(4)}"q'
+    shared_lit = f"ShArEd_{secrets.token_hex(8)}_Sec"
+    long_var = "very_long_application_service_signing_secret_variable_name_" + ("x" * 20)
+    long_val = f"Lv_{secrets.token_hex(10)}"
+    slack_tok = f"xoxb-1234567890-1234567890-{secrets.token_hex(12)}"
+    stripe_tok = f"sk_live_{secrets.token_hex(14)}"
+    gh_tok = f"ghp_{secrets.token_hex(18)}"
+    url_pw = f"u@p/{secrets.token_hex(4)}:z"
+
+    # File 1: same secret literal in SEC007, SAST002, and CFG001; plus long var name & tricky quotes
+    f1 = tmp_path / "src" / "app.py"
+    f1.parent.mkdir(parents=True, exist_ok=True)
+    f1.write_text(
+        "\n".join(
+            [
+                "import os",
+                f'api_key = "{shared_lit}"',
+                f'def run(cmd): os.system("{shared_lit} " + cmd)',
+                f"DEBUG = True  # fallback={shared_lit}",
+                f'{long_var} = "{long_val}"',
+                f'db_password = "{pw_special}"',
+                f"alt_password = '{pw_double_quote}'",
+                f'db_url = "postgres://admin:{url_pw}@db.internal:5432/app"',
+                f"# comment token: {slack_tok}",
+                f"# stripe comment: {stripe_tok}",
+                f"# github comment: {gh_tok}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    res = CaulkScanner().scan(tmp_path)
+    out_def = generate_agent_report(res, root_path=tmp_path, include_low=False, max_findings=0)
+    out_low = generate_agent_report(res, root_path=tmp_path, include_low=True, max_findings=0)
+
+    extracted: list[str] = [
+        pw_special,
+        pw_double_quote,
+        shared_lit,
+        long_val,
+        slack_tok,
+        stripe_tok,
+        gh_tok,
+        url_pw,
+    ]
+    for f in res.findings:
+        if f.category != FindingCategory.SECRET or not f.content:
+            continue
+        if f.rule_id == "SEC006":
+            m = re.search(r"://[^:/@\s]+:([^\s<>]+)@", f.content)
+            if m:
+                extracted.append(m.group(1))
+        elif f.rule_id in ("SEC007", "SEC008"):
+            m = re.search(r"""[:=]\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s'"#\r\n]+))""", f.content)
+            if m:
+                val = (m.group(1) or m.group(2) or m.group(3) or "").strip()
+                if len(val) >= 8:
+                    extracted.append(val)
+        else:
+            extracted.append(f.content.strip())
+
+    assert len(extracted) >= 8
+    for secret_val in extracted:
+        if len(secret_val) < 8:
+            continue
+        subs = {secret_val[i : i + 8] for i in range(len(secret_val) - 7)}
+        subs.add(secret_val)
+        for sub in subs:
+            assert sub not in out_def, "Sub leaked in default agent output"
+            assert sub not in out_low, "Sub leaked in --include-low agent output"
+
+
+def test_agent_worst_case_5000_python_findings_linear(tmp_path: Path) -> None:
+    """Per-file Python AST/anchor cache keeps 5,000 findings linear and well under 5s."""
+    import time
+
+    # Case A: 5,000 findings in one .py file
+    single_file = tmp_path / "src" / "many_calls.py"
+    single_file.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"def fn_{i}(x):\n    return eval(x)" for i in range(5000)]
+    single_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    findings_one = [
+        Finding(
+            rule_id="SAST003",
+            title="eval",
+            description="eval",
+            severity=Severity.MEDIUM,
+            confidence=Confidence.MEDIUM,
+            category=FindingCategory.SAST,
+            file_path="src/many_calls.py",
+            line_number=i * 2 + 2,
+            column=11,
+            evidence="return eval(x)",
+            impact="i",
+            remediation="r",
+        )
+        for i in range(5000)
+    ]
+    res_one = ScanResult(
+        caulk_version="0.8.1",
+        target_path=str(tmp_path),
+        findings=findings_one,
+        summary=ScanSummary(files_scanned=1, total_findings=5000),
+    )
+    t0 = time.perf_counter()
+    out_one = generate_agent_report(res_one, root_path=tmp_path, include_low=True, max_findings=0)
+    elapsed_one = time.perf_counter() - t0
+    assert len(json.loads(out_one)["findings"]) == 5000
+    assert elapsed_one < 5.0, f"5,000 findings in 1 .py file took {elapsed_one:.2f}s"
+
+    # Case B: 5,000 findings across 500 .py files (10 per file)
+    findings_many: list[Finding] = []
+    for f_idx in range(500):
+        rel = f"src/mod_{f_idx}.py"
+        p = tmp_path / rel
+        p.write_text(
+            "\n".join(f"def fn_{j}(x):\n    return eval(x)" for j in range(10)) + "\n",
+            encoding="utf-8",
+        )
+        for j in range(10):
+            findings_many.append(
+                Finding(
+                    rule_id="SAST003",
+                    title="eval",
+                    description="eval",
+                    severity=Severity.MEDIUM,
+                    confidence=Confidence.MEDIUM,
+                    category=FindingCategory.SAST,
+                    file_path=rel,
+                    line_number=j * 2 + 2,
+                    column=11,
+                    evidence="return eval(x)",
+                    impact="i",
+                    remediation="r",
+                )
+            )
+    res_many = ScanResult(
+        caulk_version="0.8.1",
+        target_path=str(tmp_path),
+        findings=findings_many,
+        summary=ScanSummary(files_scanned=500, total_findings=5000),
+    )
+    t1 = time.perf_counter()
+    out_many = generate_agent_report(res_many, root_path=tmp_path, include_low=True, max_findings=0)
+    elapsed_many = time.perf_counter() - t1
+    assert len(json.loads(out_many)["findings"]) == 5000
+    assert elapsed_many < 5.0, f"5,000 findings in 500 .py files took {elapsed_many:.2f}s"
