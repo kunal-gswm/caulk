@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **`SAST003` Non-Constant `eval`/`exec`/`compile` Advisories:** Non-constant arguments passed to `eval()`, `exec()`, or `compile()` (including `builtins` aliases) are now flagged at `MEDIUM` severity as dangerous-pattern advisories, not confirmed vulnerabilities (`CRITICAL` when tainted by untrusted web or `argv` input; downgraded to `LOW` in test/fixture/example/doc paths; static constants and `ast.literal_eval()` remain unflagged). *(Not independently evaluated.)*
+- **`SAST003` Non-Constant `eval`/`exec`/`compile` Advisories:** Non-constant arguments passed to `eval()`, `exec()`, or `compile()` (including `builtins` aliases) are now flagged at `MEDIUM` severity as dangerous-pattern advisories, not confirmed vulnerabilities (`CRITICAL` when tainted by untrusted web or `argv` input; downgraded to `LOW` in test/fixture/example/doc paths, and in `lib/`/`libs/` vendored directories for non-tainted advisories only). Static constants, `ast.literal_eval()`, and module-rebound `eval`/`exec`/`compile` names remain unflagged, and nested `exec(compile(...))` expressions emit a single finding. *(Not independently evaluated.)*
 
 ---
 
