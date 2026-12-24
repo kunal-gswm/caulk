@@ -47,7 +47,8 @@ Every design decision below records **the choice**, **alternatives rejected**, a
   "scope_details": {
     "mode": "full",
     "paths": [],
-    "base_ref": null
+    "base_ref": null,
+    "files_inspected": 42
   },
   "scope_fully_inspected": true,
   "whole_repo_inspected": false,
@@ -112,9 +113,9 @@ Every notice, skip reason, and diagnostic emitted by `src/caulk/discovery.py` an
 
 - **`--files`**: Arguments are resolved strictly inside the repository root; lexical traversal (`..`) and absolute paths outside the root exit `2`. Symlinks pointing outside the root record `check_not_run` (`symlink_outside_root`, `affects_scope_completeness: true`).
 - **`--staged`**: Scans the **Git index blob** (`git show :0:<path>`), not the working-tree file, so partially staged files only inspect staged content.
-- **`--staged` and `--since <ref>` Git handling**: Uses stripped environment (`build_git_env()`) and `--no-ext-diff --no-textconv`. Deletions (`D`) are skipped without error; renames (`R`) scan the new path; binary files record `unsupported_type` (`binary_file`, `affects_scope_completeness: false`); submodules (gitlink mode `160000`) record `check_not_run` (`submodule_skipped`, `affects_scope_completeness: false`).
+- **`--staged` and `--since <ref>` Git handling**: Uses stripped environment (`build_git_env()`) and `--no-ext-diff --no-textconv`. Refs starting with `-` or containing whitespace/control characters are rejected (exit `2`), and `--since` validates the ref with `git rev-parse --verify --end-of-options <ref>^{commit}` (nonexistent ref exits `2`) before passing the resolved SHA to `git diff --end-of-options`. In a shallow clone where `git merge-base` against `HEAD` fails, `--since` exits `3` (`EXIT_EXECUTION_ERROR`) rather than returning a clean scan. Deletions (`D`) are skipped without error; renames (`R`) scan the new path; binary files record `unsupported_type` (`binary_file`, `affects_scope_completeness: false`); submodules (gitlink mode `160000`) record `check_not_run` (`submodule_skipped`, `affects_scope_completeness: false`).
 - **Cross-file rules in scoped mode**:
-  - `DEP002` (`MissingLockfileRule`, `package.json` + sibling lockfile): marked `check_not_run` (`cross_file_rule_DEP002_skipped_in_scoped_mode`, `affects_scope_completeness: false`) in scoped mode so it never falsely fires when only `package.json` is in scope.
+  - `DEP002` (`MissingLockfileRule`, `package.json` + sibling lockfile): runs in scoped mode with read-only access to the sibling lockfile/manifest on disk for in-scope manifests/lockfiles, reporting findings for in-scope files only. If a sibling check fails with `OSError`/`PermissionError`, it records `check_not_run` (`unreadable_sibling_file`, `affects_scope_completeness: true`).
   - `DEP003` (`DependencyVulnerabilityScanner`): offline by default (`offline_advisories_skipped`); with `--check-vulns`, inventories only in-scope manifest/lockfile files.
   - `SEC008` (`EnvFileRule`): checks in-scope `.env*` files against repo-root `.gitignore` / `git ls-files` at `root_path` (in `--staged` mode, `.gitignore` is read from working tree).
 - **Baseline in scoped mode**: Baseline entries for out-of-scope files are reported as `"not verified (out of scope)"`, never `"fixed"`.

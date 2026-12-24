@@ -384,6 +384,7 @@ class MissingLockfileRule(Rule):
         }
         files_by_dir: dict[Path, set[str]] = {}
         pkg_files_by_dir: dict[Path, DiscoveredFile] = {}
+        lock_files_by_dir: dict[Path, DiscoveredFile] = {}
 
         for f in context.inventory.files:
             rel_p = Path(f.rel_path)
@@ -392,18 +393,48 @@ class MissingLockfileRule(Rule):
             files_by_dir.setdefault(parent, set()).add(fname)
             if fname == "package.json":
                 pkg_files_by_dir[parent] = f
+            elif fname in lockfile_names:
+                lock_files_by_dir[parent] = f
 
         findings: list[Finding] = []
         for pkg_dir, pkg_file in pkg_files_by_dir.items():
             dir_files = files_by_dir.get(pkg_dir, set())
-            if not (dir_files & lockfile_names):
-                findings.append(
-                    self.create_finding(
-                        file_path=pkg_file.rel_path,
-                        line_number=1,
-                        evidence="Found package.json without corresponding lockfile (package-lock.json / yarn.lock / pnpm-lock.yaml)",
-                        content=f"missing-lockfile:{pkg_file.rel_path}",
-                    )
+            if dir_files & lockfile_names:
+                continue
+            disk_dir = context.inventory.root_path / pkg_dir
+            has_disk_lockfile = False
+            unreadable = False
+            try:
+                for lname in lockfile_names:
+                    cand = disk_dir / lname
+                    if cand.exists() and cand.is_file():
+                        has_disk_lockfile = True
+                        break
+            except OSError as err:
+                context.record_diagnostic(
+                    f"Sibling lockfile unreadable for {pkg_file.rel_path}: {type(err).__name__}"
+                )
+                unreadable = True
+            if unreadable or has_disk_lockfile:
+                continue
+            findings.append(
+                self.create_finding(
+                    file_path=pkg_file.rel_path,
+                    line_number=1,
+                    evidence="Found package.json without corresponding lockfile (package-lock.json / yarn.lock / pnpm-lock.yaml)",
+                    content=f"missing-lockfile:{pkg_file.rel_path}",
+                )
+            )
+
+        for lock_dir, lock_file in lock_files_by_dir.items():
+            if lock_dir in pkg_files_by_dir:
+                continue
+            try:
+                manifest = context.inventory.root_path / lock_dir / "package.json"
+                _ = manifest.exists()
+            except OSError as err:
+                context.record_diagnostic(
+                    f"Sibling manifest unreadable for {lock_file.rel_path}: {type(err).__name__}"
                 )
 
         return findings

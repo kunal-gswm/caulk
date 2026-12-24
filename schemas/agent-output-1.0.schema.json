@@ -27,11 +27,12 @@
     "scope_details": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mode", "paths", "base_ref"],
+      "required": ["mode", "paths", "base_ref", "files_inspected"],
       "properties": {
         "mode": { "type": "string", "enum": ["full", "files", "staged", "since"] },
         "paths": { "type": "array", "items": { "type": "string" } },
-        "base_ref": { "type": ["string", "null"] }
+        "base_ref": { "type": ["string", "null"] },
+        "files_inspected": { "type": "integer", "minimum": 0 }
       }
     },
     "scope_fully_inspected": { "type": "boolean" },

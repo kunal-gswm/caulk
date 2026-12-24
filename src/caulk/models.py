@@ -309,6 +309,7 @@ class ScanResult:
     _scope_mode: str = field(default="full", repr=False, compare=False)
     _scope_paths: list[str] = field(default_factory=list, repr=False, compare=False)
     _scope_base_ref: str | None = field(default=None, repr=False, compare=False)
+    _files_inspected: int = field(default=0, repr=False, compare=False)
 
     def has_findings_above(self, threshold: Severity) -> bool:
         """Check if any finding meets or exceeds the given severity threshold."""

@@ -28,7 +28,7 @@ from caulk.baseline import (
     save_baseline,
 )
 from caulk.config import DEFAULT_EXCLUDED_PATTERNS, CaulkConfig, write_default_config
-from caulk.discovery import ScopePathError
+from caulk.discovery import ScopePathError, ShallowRepoError
 from caulk.history.git import is_git_installed, is_git_repo, parse_blob_size, validate_git_ref
 from caulk.history.scanner import GitHistoryScanner
 from caulk.logs.analyzer import LogAnalyzer
@@ -560,6 +560,9 @@ def scan_command(
     except ScopePathError as err:
         err_console.print(f"[bold red]Scope Error:[/bold red] {err}")
         raise typer.Exit(code=EXIT_USAGE_ERROR) from err
+    except ShallowRepoError as err:
+        err_console.print(f"[bold red]Shallow Repository Error:[/bold red] {err}")
+        raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
     except Exception as err:
         err_console.print(f"[bold red]Scanner Execution Error:[/bold red] {err}")
         raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err

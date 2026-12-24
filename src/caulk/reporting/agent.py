@@ -196,6 +196,7 @@ def _build_static_summary(
     whole_repo_inspected: bool,
     scope_fully_inspected: bool,
     scope: str = "full",
+    files_inspected: int = 0,
 ) -> str:
     visible_total = counts["critical"] + counts["high"] + counts["medium"]
     if include_low:
@@ -226,6 +227,8 @@ def _build_static_summary(
         else f"{visible_total} findings in scope"
     )
     if scope == "partial":
+        if files_inspected == 0:
+            head = f"{head} (no files were in scope; 0 files inspected)"
         if not scope_fully_inspected:
             tail = "only the requested scope was targeted; scope was not fully inspected; whole repository was not inspected."
         else:
@@ -425,12 +428,14 @@ def generate_agent_dict(
             "mode": result._scope_mode,
             "paths": list(result._scope_paths),
             "base_ref": result._scope_base_ref,
+            "files_inspected": int(result._files_inspected),
         }
     else:
         effective_details = {
             "mode": "full",
             "paths": [],
             "base_ref": None,
+            "files_inspected": int(result._files_inspected),
         }
 
     nc_counts, nc_list, scope_fully_inspected, has_non_binary_skip = _build_not_checked(
@@ -450,6 +455,7 @@ def generate_agent_dict(
         whole_repo_inspected=whole_repo_inspected,
         scope_fully_inspected=scope_fully_inspected,
         scope=effective_scope,
+        files_inspected=int(effective_details.get("files_inspected", 0)),
     )
 
     return {
@@ -534,8 +540,14 @@ def validate_agent_output(payload: dict[str, Any]) -> None:
     if payload["scope"] not in ("full", "partial"):
         raise ValueError(f"Invalid scope: {payload['scope']!r}")
     sd = payload["scope_details"]
-    if set(sd.keys()) != {"mode", "paths", "base_ref"}:
+    if set(sd.keys()) != {"mode", "paths", "base_ref", "files_inspected"}:
         raise ValueError(f"Invalid scope_details keys: {sd.keys()}")
+    if (
+        not isinstance(sd["files_inspected"], int)
+        or isinstance(sd["files_inspected"], bool)
+        or sd["files_inspected"] < 0
+    ):
+        raise ValueError(f"Invalid scope_details.files_inspected: {sd['files_inspected']!r}")
     if sd["mode"] not in ("full", "files", "staged", "since"):
         raise ValueError(f"Invalid scope_details.mode: {sd['mode']!r}")
     if not isinstance(payload["scope_fully_inspected"], bool):

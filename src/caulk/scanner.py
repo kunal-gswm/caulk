@@ -681,19 +681,6 @@ class CaulkScanner:
                         precomputed_py_asts[norm_p] = cached_ast
 
         for rule in project_rules:
-            if is_scoped and rule.rule_id == "DEP002":
-                checks_not_performed.append(
-                    "Cross-file rule DEP002 skipped in scoped mode (requires sibling lockfile check)."
-                )
-                not_checked_records.append(
-                    {
-                        "category": "check_not_run",
-                        "reason": "cross_file_rule_DEP002_skipped_in_scoped_mode",
-                        "affects_scope_completeness": False,
-                        "path": ".",
-                    }
-                )
-                continue
             try:
                 rule_findings = rule.scan_project(context)
                 raw_findings.extend(rule_findings)
@@ -741,6 +728,21 @@ class CaulkScanner:
 
         # 6. Aggregate per-file diagnostics recorded by ScanContext
         for diag in context.diagnostics:
+            if diag.startswith(
+                ("Sibling lockfile unreadable for ", "Sibling manifest unreadable for ")
+            ):
+                sib_rel = diag.split(" for ", 1)[1].split(": ", 1)[0]
+                if diag not in errors:
+                    errors.append(diag)
+                not_checked_records.append(
+                    {
+                        "category": "check_not_run",
+                        "reason": "unreadable_sibling_file",
+                        "affects_scope_completeness": True,
+                        "path": normalize_repo_path(sib_rel),
+                    }
+                )
+                continue
             if diag.startswith("Skipped Jinja-templated Python file "):
                 j_rel = diag[len("Skipped Jinja-templated Python file ") :].split(": ", 1)[0]
                 if diag not in checks_not_performed:
@@ -970,4 +972,5 @@ class CaulkScanner:
             _scope_mode=scope_mode,
             _scope_paths=effective_scope_paths,
             _scope_base_ref=scope_base_ref,
+            _files_inspected=len(inventory.files),
         )

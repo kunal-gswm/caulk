@@ -56,6 +56,7 @@ def test_scoped_files_agent_output_and_exit_codes(tmp_path: Path) -> None:
         "mode": "files",
         "paths": ["clean.py"],
         "base_ref": None,
+        "files_inspected": 1,
     }
     assert data_clean["whole_repo_inspected"] is False
     assert data_clean["scope_fully_inspected"] is True
@@ -219,8 +220,8 @@ def test_scoped_git_deletions_renames_binary_and_since(tmp_path: Path) -> None:
     assert d_since["whole_repo_inspected"] is False
 
 
-def test_scoped_cross_file_dep002_marked_check_not_run(tmp_path: Path) -> None:
-    """DEP002 (package.json + lockfile) is marked check_not_run in scoped mode, never falsely firing."""
+def test_scoped_cross_file_dep002_checks_sibling_lockfile(tmp_path: Path) -> None:
+    """DEP002 checks sibling lockfile read-only on disk in scoped mode."""
     (tmp_path / "package.json").write_text(
         '{"name": "demo", "dependencies": {"lodash": "^4.17.21"}}\n', encoding="utf-8"
     )
@@ -235,9 +236,101 @@ def test_scoped_cross_file_dep002_marked_check_not_run(tmp_path: Path) -> None:
     assert res.exit_code == 0, res.output
     data = json.loads(res.output)
     assert not any(f["rule_id"] == "DEP002" for f in data["findings"])
-    assert any(
-        nc["category"] == "check_not_run" and "DEP002" in nc["reason"] for nc in data["not_checked"]
+    assert data["scope_fully_inspected"] is True
+
+
+def test_scoped_staged_package_json_dep002_and_missing_lockfile(tmp_path: Path) -> None:
+    """Staged package.json with flagged dep and no sibling lockfile emits DEP002 and stays complete."""
+    _init_git_repo(tmp_path)
+    pkg = tmp_path / "package.json"
+    pkg.write_text('{"name": "demo", "dependencies": {"lodash": "*"}}\n', encoding="utf-8")
+    _git(tmp_path, "add", "package.json")
+
+    res = runner.invoke(
+        app,
+        [
+            "scan",
+            str(tmp_path),
+            "--staged",
+            "--format",
+            "agent",
+            "--include-low",
+            "--severity-threshold",
+            "INFO",
+        ],
     )
+    assert res.exit_code == 1, res.output
+    data = json.loads(res.output)
+    assert any(f["rule_id"] == "DEP002" for f in data["findings"])
+    assert data["scope_fully_inspected"] is True
+
+
+def test_scoped_since_edge_cases_and_files_inspected(tmp_path: Path) -> None:
+    """--since rejects unsafe/missing refs, fails on shallow missing merge-base, and reports 0 files on HEAD."""
+    _init_git_repo(tmp_path)
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
+    _git(tmp_path, "add", "a.py")
+    _git(tmp_path, "commit", "-m", "c1")
+
+    # --files matching no file -> exit 2
+    res_no_file = runner.invoke(
+        app, ["scan", str(tmp_path), "--files", "does_not_exist.py", "--format", "agent"]
+    )
+    assert res_no_file.exit_code == 2
+
+    for bad_ref in ("--output=evil", "-n", "HEAD main", "HEAD\n--help"):
+        res_bad = runner.invoke(
+            app, ["scan", str(tmp_path), "--since", bad_ref, "--format", "agent"]
+        )
+        assert res_bad.exit_code == 2, f"Expected exit 2 for {bad_ref!r}, got {res_bad.exit_code}"
+
+    res_missing = runner.invoke(
+        app, ["scan", str(tmp_path), "--since", "nonexistent-branch-xyz", "--format", "agent"]
+    )
+    assert res_missing.exit_code == 2
+
+    res_head = runner.invoke(app, ["scan", str(tmp_path), "--since", "HEAD", "--format", "agent"])
+    assert res_head.exit_code == 0, res_head.output
+    d_head = json.loads(res_head.output)
+    assert d_head["scope_details"]["files_inspected"] == 0
+    assert "no files" in d_head["summary"].lower()
+
+    res_empty_staged = runner.invoke(app, ["scan", str(tmp_path), "--staged", "--format", "agent"])
+    assert res_empty_staged.exit_code == 0, res_empty_staged.output
+    d_staged = json.loads(res_empty_staged.output)
+    assert d_staged["scope_details"]["files_inspected"] == 0
+    assert "no files" in d_staged["summary"].lower()
+
+    remote_repo = tmp_path / "remote"
+    remote_repo.mkdir()
+    _init_git_repo(remote_repo)
+    (remote_repo / "f.py").write_text("x = 1\n", encoding="utf-8")
+    _git(remote_repo, "add", "f.py")
+    _git(remote_repo, "commit", "-m", "r1")
+    _git(remote_repo, "checkout", "-b", "other")
+    (remote_repo / "g.py").write_text("y = 2\n", encoding="utf-8")
+    _git(remote_repo, "add", "g.py")
+    _git(remote_repo, "commit", "-m", "r2")
+    _git(remote_repo, "checkout", "-b", "main_branch")
+    (remote_repo / "h.py").write_text("z = 3\n", encoding="utf-8")
+    _git(remote_repo, "add", "h.py")
+    _git(remote_repo, "commit", "-m", "r3")
+
+    shallow = tmp_path / "shallow"
+    subprocess.run(
+        ["git", "clone", "--depth=1", "--no-single-branch", remote_repo.as_uri(), str(shallow)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    _git(shallow, "checkout", "--orphan", "orphan_branch")
+    (shallow / "o.py").write_text("o = 1\n", encoding="utf-8")
+    _git(shallow, "add", "o.py")
+    _git(shallow, "commit", "-m", "orphan")
+    res_shallow = runner.invoke(
+        app, ["scan", str(shallow), "--since", "origin/other", "--format", "agent"]
+    )
+    assert res_shallow.exit_code == 3, res_shallow.output
 
 
 def test_scoped_baseline_out_of_scope_is_not_verified_never_fixed(tmp_path: Path) -> None:
@@ -286,4 +379,9 @@ def test_scoped_finding_id_parity_and_full_scan_unchanged(tmp_path: Path) -> Non
     assert cli_full.exit_code == 1
     d_full = json.loads(cli_full.output)
     assert d_full["scope"] == "full"
-    assert d_full["scope_details"] == {"mode": "full", "paths": [], "base_ref": None}
+    assert d_full["scope_details"] == {
+        "mode": "full",
+        "paths": [],
+        "base_ref": None,
+        "files_inspected": 2,
+    }

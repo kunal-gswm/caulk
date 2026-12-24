@@ -21,6 +21,10 @@ class ScopePathError(ValueError):
     """Raised when a scoped scan path or Git ref is invalid or escapes repo root."""
 
 
+class ShallowRepoError(RuntimeError):
+    """Raised when --since cannot compute a merge-base in a shallow repository."""
+
+
 @dataclass(frozen=True)
 class DiscoveredFile:
     """A project file accepted for inspection."""
@@ -503,20 +507,40 @@ def discover_git_scoped(
     if mode == "staged":
         diff_args = ["diff", "--cached", "--name-status", "-z", "--no-ext-diff", "--no-textconv"]
     elif mode == "since":
-        if not base_ref or not base_ref.strip() or base_ref.strip().startswith("-"):
+        if (
+            not base_ref
+            or not base_ref.strip()
+            or base_ref.startswith("-")
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in base_ref)
+        ):
             raise ScopePathError(f"Invalid --since ref: {base_ref!r}")
-        verify = run_git(resolved_root, ["rev-parse", "--verify", f"{base_ref}^{{commit}}"])
+        verify = run_git(
+            resolved_root,
+            ["rev-parse", "--verify", "--end-of-options", f"{base_ref}^{{commit}}"],
+        )
         if verify.returncode != 0:
             raise ScopePathError(
                 f"Cannot resolve --since ref '{base_ref}': {verify.stderr.strip()}"
             )
+        resolved_sha = verify.stdout.strip()
+        shallow_res = run_git(resolved_root, ["rev-parse", "--is-shallow-repository"])
+        if shallow_res.returncode == 0 and shallow_res.stdout.strip() == "true":
+            mb_res = run_git(
+                resolved_root, ["merge-base", "--end-of-options", resolved_sha, "HEAD"]
+            )
+            if mb_res.returncode != 0:
+                raise ShallowRepoError(
+                    f"Cannot compute merge-base for --since '{base_ref}' in shallow clone."
+                )
         diff_args = [
             "diff",
             "--name-status",
             "-z",
             "--no-ext-diff",
             "--no-textconv",
-            base_ref,
+            "--end-of-options",
+            resolved_sha,
+            "--",
         ]
     else:
         raise ValueError(f"Unsupported git scope mode: {mode}")
