@@ -283,3 +283,75 @@ def test_schema_version_validation() -> None:
     runner = CliRunner()
     res = runner.invoke(app, ["scan", ".", "--format", "agent", "--schema-version", "9.9"])
     assert res.exit_code == 2
+
+
+def test_agent_worst_case_5000_findings_linear(tmp_path: Path) -> None:
+    import time
+
+    # 5,000 findings in 1 YAML file
+    yml_lines = ["root:"] + [f'  k{i}: "val_{i}_secret_123456"' for i in range(5000)]
+    (tmp_path / "big.yml").write_text("\n".join(yml_lines) + "\n", encoding="utf-8")
+    findings_one = [
+        Finding(
+            rule_id="SEC007",
+            title="Secret",
+            description="d",
+            severity=Severity.MEDIUM,
+            confidence=Confidence.MEDIUM,
+            category=FindingCategory.SECRET,
+            file_path="big.yml",
+            line_number=i + 2,
+            evidence=f"k{i}: val_{i}_secret_123456",
+            impact="i",
+            remediation="r",
+            content=f"val_{i}_secret_123456",
+        )
+        for i in range(5000)
+    ]
+    res1 = ScanResult(
+        caulk_version="0.8.1",
+        target_path=str(tmp_path),
+        findings=findings_one,
+        summary=ScanSummary(files_scanned=1, total_findings=5000),
+    )
+    t0 = time.perf_counter()
+    out1 = json.loads(generate_agent_report(res1, root_path=tmp_path, max_findings=0))
+    elapsed1 = time.perf_counter() - t0
+    assert len(out1["findings"]) == 5000
+    assert elapsed1 < 5.0
+
+    # 5,000 findings across 500 YAML files
+    findings_500 = []
+    for fidx in range(500):
+        (tmp_path / f"f_{fidx}.yml").write_text(
+            "root:\n" + "\n".join(f'  k{j}: "val_{j}_secret_123456"' for j in range(10)) + "\n",
+            encoding="utf-8",
+        )
+        for j in range(10):
+            findings_500.append(
+                Finding(
+                    rule_id="SEC007",
+                    title="Secret",
+                    description="d",
+                    severity=Severity.MEDIUM,
+                    confidence=Confidence.MEDIUM,
+                    category=FindingCategory.SECRET,
+                    file_path=f"f_{fidx}.yml",
+                    line_number=j + 2,
+                    evidence=f"k{j}: val_{j}_secret_123456",
+                    impact="i",
+                    remediation="r",
+                    content=f"val_{j}_secret_123456",
+                )
+            )
+    res2 = ScanResult(
+        caulk_version="0.8.1",
+        target_path=str(tmp_path),
+        findings=findings_500,
+        summary=ScanSummary(files_scanned=500, total_findings=5000),
+    )
+    t1 = time.perf_counter()
+    out2 = json.loads(generate_agent_report(res2, root_path=tmp_path, max_findings=0))
+    elapsed2 = time.perf_counter() - t1
+    assert len(out2["findings"]) == 5000
+    assert elapsed2 < 5.0

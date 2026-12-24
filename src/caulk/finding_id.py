@@ -234,15 +234,15 @@ def _token_prefix_class(finding: Finding) -> str:
     return ""
 
 
-def _extract_yaml_key_path(lines: list[str], target_line: int) -> str:
-    """Build full hierarchical YAML key path at target_line without list indices."""
+def _build_yaml_key_path_index(lines: list[str]) -> dict[int, str]:
+    """Build line->key_path map for YAML in a single O(N) pass (no list indices)."""
+    index: dict[int, str] = {}
     stack: list[tuple[int, str]] = []
     current_path = ""
     for idx, raw in enumerate(lines, start=1):
         stripped = raw.lstrip()
         if not stripped or stripped.startswith("#") or stripped in ("---", "..."):
-            if idx == target_line:
-                return current_path
+            index[idx] = current_path
             continue
         indent = len(raw) - len(stripped)
         is_list_item = stripped.startswith("- ") or stripped == "-"
@@ -256,19 +256,16 @@ def _extract_yaml_key_path(lines: list[str], target_line: int) -> str:
             stack.append((effective_indent, key))
             current_path = ".".join(k for _, k in stack)
         else:
-            # Bare scalar/list element: keep enclosing key path only
             while stack and stack[-1][0] >= effective_indent:
                 stack.pop()
             current_path = ".".join(k for _, k in stack)
-
-        if idx == target_line:
-            return current_path
-    return current_path
+        index[idx] = current_path
+    return index
 
 
-def _extract_json_key_path(lines: list[str], target_line: int) -> str:
-    """Build full hierarchical JSON key path at target_line without list indices."""
-    # Track container stack: ("obj", key_pushed_or_none) or ("arr", key_pushed_or_none)
+def _build_json_key_path_index(lines: list[str]) -> dict[int, str]:
+    """Build line->key_path map for JSON in a single O(N) pass (no list indices)."""
+    index: dict[int, str] = {}
     containers: list[tuple[str, str | None]] = []
     pending_key: str | None = None
 
@@ -279,13 +276,9 @@ def _extract_json_key_path(lines: list[str], target_line: int) -> str:
             pending_key = line_key
 
         active_keys = [k for _, k in containers if k is not None]
-        if line_key is not None:
-            line_path = ".".join([*active_keys, line_key])
-        else:
-            line_path = ".".join(active_keys)
-
-        if idx == target_line:
-            return line_path
+        index[idx] = (
+            ".".join([*active_keys, line_key]) if line_key is not None else ".".join(active_keys)
+        )
 
         in_str = False
         esc = False
@@ -315,50 +308,60 @@ def _extract_json_key_path(lines: list[str], target_line: int) -> str:
             and not raw.rstrip().endswith((":", "{", "["))
         ):
             pending_key = None
-    return ""
+    return index
 
 
-def _extract_toml_key_path(lines: list[str], target_line: int) -> str:
-    """Build full hierarchical TOML key path at target_line without array-of-table indices."""
+def _build_toml_key_path_index(lines: list[str]) -> dict[int, str]:
+    """Build line->key_path map for TOML in a single O(N) pass (no array indices)."""
+    index: dict[int, str] = {}
     section = ""
     for idx, raw in enumerate(lines, start=1):
         stripped = raw.strip()
         if not stripped or stripped.startswith("#"):
-            if idx == target_line:
-                return section
+            index[idx] = section
             continue
         tm = _TOML_TABLE_RE.match(raw)
         if tm:
             section = ".".join(part.strip().strip("\"'") for part in tm.group(1).split("."))
-            if idx == target_line:
-                return section
+            index[idx] = section
             continue
         km = _TOML_KV_RE.match(raw)
         if km:
             key = km.group(1)
-            path = f"{section}.{key}" if section else key
-            if idx == target_line:
-                return path
-        elif idx == target_line:
-            return section
-    return section
+            index[idx] = f"{section}.{key}" if section else key
+        else:
+            index[idx] = section
+    return index
+
+
+def _build_structured_key_path_index(
+    norm_path: str,
+    lines: list[str] | None,
+) -> dict[int, str] | None:
+    if lines is None:
+        return None
+    lower = norm_path.lower()
+    if lower.endswith((".yml", ".yaml")):
+        return _build_yaml_key_path_index(lines)
+    if lower.endswith((".json", ".jsonc")):
+        return _build_json_key_path_index(lines)
+    if lower.endswith(".toml"):
+        return _build_toml_key_path_index(lines)
+    return None
 
 
 def _extract_structured_key_path(
     norm_path: str,
     line_number: int | None,
     lines: list[str] | None,
+    key_index: dict[int, str] | None = None,
 ) -> str:
-    if lines is None or line_number is None or not (1 <= line_number <= len(lines)):
+    if line_number is None:
         return ""
-    lower = norm_path.lower()
-    if lower.endswith((".yml", ".yaml")):
-        return _extract_yaml_key_path(lines, line_number)
-    if lower.endswith((".json", ".jsonc")):
-        return _extract_json_key_path(lines, line_number)
-    if lower.endswith(".toml"):
-        return _extract_toml_key_path(lines, line_number)
-    return ""
+    if key_index is not None:
+        return key_index.get(line_number, "")
+    idx = _build_structured_key_path_index(norm_path, lines)
+    return idx.get(line_number, "") if idx is not None else ""
 
 
 def _extract_var_or_key(
@@ -387,6 +390,7 @@ def _extract_anchor(
     lines: list[str] | None,
     py_index: _PyFileIndex | None,
     var_name: str,
+    key_index: dict[int, str] | None = None,
 ) -> str:
     cat = finding.category
     ln = finding.line_number
@@ -395,7 +399,7 @@ def _extract_anchor(
     if cat == FindingCategory.SECRET:
         if py_index is not None:
             return _enclosing_py_anchor(py_index, ln)
-        key_path = _extract_structured_key_path(norm_path, ln, lines)
+        key_path = _extract_structured_key_path(norm_path, ln, lines, key_index=key_index)
         if key_path:
             return key_path
         if var_name:
@@ -448,9 +452,10 @@ def _base_identity_tuple(
     norm_path: str,
     lines: list[str] | None,
     py_index: _PyFileIndex | None,
+    key_index: dict[int, str] | None = None,
 ) -> tuple[str, ...]:
     var_name = _extract_var_or_key(norm_path, finding.line_number, lines, py_index)
-    anchor = _extract_anchor(finding, norm_path, lines, py_index, var_name)
+    anchor = _extract_anchor(finding, norm_path, lines, py_index, var_name, key_index=key_index)
 
     if finding.category == FindingCategory.SECRET:
         prefix_class = _token_prefix_class(finding)
@@ -540,6 +545,7 @@ def assign_finding_ids_and_anchors(
     text_cache: dict[str, str | None] = {}
     lines_cache: dict[str, list[str] | None] = {}
     py_cache: dict[str, _PyFileIndex | None] = {}
+    key_index_cache: dict[str, dict[int, str] | None] = {}
 
     base_tuples: list[tuple[int, Finding, str, str, tuple[str, ...]]] = []
     for idx, f in enumerate(findings):
@@ -552,14 +558,16 @@ def assign_finding_ids_and_anchors(
                 py_cache[norm_path] = _build_py_index(text)
             else:
                 py_cache[norm_path] = None
+        if norm_path not in key_index_cache:
+            key_index_cache[norm_path] = _build_structured_key_path_index(
+                norm_path, lines_cache[norm_path]
+            )
 
-        var_name = _extract_var_or_key(
-            norm_path, f.line_number, lines_cache[norm_path], py_cache[norm_path]
+        key_idx = key_index_cache[norm_path]
+        base = _base_identity_tuple(
+            f, norm_path, lines_cache[norm_path], py_cache[norm_path], key_index=key_idx
         )
-        anchor = _extract_anchor(
-            f, norm_path, lines_cache[norm_path], py_cache[norm_path], var_name
-        )
-        base = _base_identity_tuple(f, norm_path, lines_cache[norm_path], py_cache[norm_path])
+        anchor = base[2]
         base_tuples.append((idx, f, norm_path, anchor, base))
 
     # Deterministic order for occurrence_index assignment, independent of input order/severity.
