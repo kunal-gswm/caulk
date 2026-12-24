@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **`SAST003` Non-Constant `eval`/`exec`/`compile` Advisories:** Non-constant arguments passed to `eval()`, `exec()`, or `compile()` (including `builtins` aliases) are now flagged at `MEDIUM` severity as dangerous-pattern advisories, not confirmed vulnerabilities (`CRITICAL` when tainted by untrusted web or `argv` input; downgraded to `LOW` in test/fixture/example/doc paths; static constants and `ast.literal_eval()` remain unflagged). *(Not independently evaluated.)*
+
+---
+
 ## [0.8.1] - 2026-12-23
 
 *Evaluation note: Multi-seed Round 2 secret recall (`998/1,000`) and untuned synthetic SAST (`18/20` TP, `0/10` FP) were measured on this branch; the `SEC005` Slack token and SAST changes are **not independently evaluated** on unseen real-world positives.*
