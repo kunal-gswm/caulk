@@ -100,6 +100,27 @@ def _extract_secret_literals(rule_id: str, raw: str) -> list[str]:
     return vals
 
 
+_POTENTIAL_SECRET_MARKERS = (
+    "://",
+    "=",
+    ":",
+    "AKIA",
+    "ASIA",
+    "ghp_",
+    "gho_",
+    "ghs_",
+    "github_pat_",
+    "AIza",
+    "sk_",
+    "rk_",
+    "xox",
+    "xapp-",
+    "pypi-",
+    "npm_",
+    "-----BEGIN",
+)
+
+
 def redact_agent_untrusted_field(
     text: str,
     max_len: int,
@@ -107,12 +128,15 @@ def redact_agent_untrusted_field(
     extra_literals: Sequence[str] | None = None,
 ) -> str:
     """Apply universal secret redaction and control-char sanitization to anchor/path fields."""
-    redacted = sanitize_evidence(text)
-    redacted = _AWS_REDACTED_RE.sub(r"\1[REDACTED]", redacted)
-    redacted = _SLACK_TOKEN_RE.sub(r"\1[REDACTED_SLACK_TOKEN]", redacted)
-    redacted = _URI_CREDS_RE.sub(r"\1[REDACTED]@", redacted)
-    redacted = _INLINE_SECRET_KV_RE.sub(r'\1\2"[REDACTED]"', redacted)
-    redacted = _INLINE_PLAIN_KV_RE.sub(r"\1=[REDACTED]", redacted)
+    if any(marker in text for marker in _POTENTIAL_SECRET_MARKERS):
+        redacted = sanitize_evidence(text)
+        redacted = _AWS_REDACTED_RE.sub(r"\1[REDACTED]", redacted)
+        redacted = _SLACK_TOKEN_RE.sub(r"\1[REDACTED_SLACK_TOKEN]", redacted)
+        redacted = _URI_CREDS_RE.sub(r"\1[REDACTED]@", redacted)
+        redacted = _INLINE_SECRET_KV_RE.sub(r'\1\2"[REDACTED]"', redacted)
+        redacted = _INLINE_PLAIN_KV_RE.sub(r"\1=[REDACTED]", redacted)
+    else:
+        redacted = text
     if extra_literals:
         for lit in extra_literals:
             if lit in redacted:
