@@ -259,7 +259,12 @@ def generate_agent_dict(
         raise ValueError("max_findings must be >= 0")
 
     target_root = root_path or (Path(result.target_path) if result.target_path else None)
-    assigned, _ = assign_finding_ids_and_anchors(result.findings, root_path=target_root)
+    assigned, _ = assign_finding_ids_and_anchors(
+        result.findings,
+        root_path=target_root,
+        source_texts=result._precomputed_source_texts or None,
+        precomputed_py_asts=result._precomputed_py_asts or None,
+    )
 
     # Counts computed BEFORE filtering/truncation (RFC §4)
     counts = {

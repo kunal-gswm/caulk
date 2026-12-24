@@ -72,11 +72,14 @@ class _PyFileIndex:
     var_names_by_line: dict[int, str]
 
 
-def _build_py_index(text: str) -> _PyFileIndex | None:
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return None
+def _build_py_index(text: str, *, precomputed_tree: ast.AST | None = None) -> _PyFileIndex | None:
+    if precomputed_tree is not None:
+        tree = precomputed_tree
+    else:
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return None
 
     scope_by_line: dict[int, str] = {}
     calls_by_line: dict[int, list[tuple[int, int, int, int, ast.Call]]] = {}
@@ -94,7 +97,20 @@ def _build_py_index(text: str) -> _PyFileIndex | None:
             return base
         return ""
 
+    _LEAF_TYPES = (
+        ast.Name,
+        ast.Constant,
+        ast.expr_context,
+        ast.operator,
+        ast.unaryop,
+        ast.cmpop,
+        ast.boolop,
+        ast.alias,
+    )
+
     def _visit(node: ast.AST, scope_parts: list[str]) -> None:
+        if isinstance(node, _LEAF_TYPES):
+            return
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             new_parts = [*scope_parts, node.name]
             qual = ".".join(new_parts)
@@ -554,6 +570,7 @@ def assign_finding_ids_and_anchors(
     *,
     root_path: Path | None = None,
     source_texts: Mapping[str, str] | None = None,
+    precomputed_py_asts: Mapping[str, ast.AST] | None = None,
 ) -> tuple[list[tuple[Finding, str, str]], dict[str, int]]:
     """Compute (finding, finding_id, anchor) for every finding plus occurrence_index>0 counts."""
     text_cache: dict[str, str | None] = {}
@@ -568,8 +585,11 @@ def assign_finding_ids_and_anchors(
         if norm_path not in lines_cache:
             lines_cache[norm_path] = text.splitlines() if text is not None else None
         if norm_path not in py_cache:
-            if text is not None and norm_path.lower().endswith((".py", ".pyw")):
-                py_cache[norm_path] = _build_py_index(text)
+            pre_tree = precomputed_py_asts.get(norm_path) if precomputed_py_asts else None
+            if pre_tree is not None or (
+                text is not None and norm_path.lower().endswith((".py", ".pyw"))
+            ):
+                py_cache[norm_path] = _build_py_index(text or "", precomputed_tree=pre_tree)
             else:
                 py_cache[norm_path] = None
         if norm_path not in key_index_cache:

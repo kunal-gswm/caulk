@@ -6,6 +6,7 @@ and report generation.
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import io
 import re
@@ -739,6 +740,19 @@ class CaulkScanner:
                     inline_suppressions += 1
             else:
                 active_raw_findings.append(f)
+        finding_paths = {normalize_repo_path(f.file_path) for f in active_raw_findings}
+        precomputed_source_texts: dict[str, str] = {}
+        precomputed_py_asts: dict[str, ast.AST] = {}
+        for df in inventory.files:
+            norm_p = normalize_repo_path(df.rel_path)
+            if norm_p not in finding_paths:
+                continue
+            if df.path in context._file_cache:
+                precomputed_source_texts[norm_p] = context._file_cache[df.path]
+            if df.path in context._ast_cache:
+                cached_ast = context._ast_cache[df.path]
+                if cached_ast is not None:
+                    precomputed_py_asts[norm_p] = cached_ast
         context.clear_caches()
 
         if len(inventory.files) == 0:
@@ -882,4 +896,6 @@ class CaulkScanner:
             summary=summary,
             errors=errors,
             not_checked_records=not_checked_records,
+            _precomputed_source_texts=precomputed_source_texts,
+            _precomputed_py_asts=precomputed_py_asts,
         )
