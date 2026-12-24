@@ -264,6 +264,14 @@ def adjust_finding_severity_and_confidence(finding: Finding) -> tuple[Severity, 
         if adj_severity > Severity.LOW:
             adj_severity = Severity.LOW
 
+    if (
+        finding.rule_id == "SAST003"
+        and finding.severity == Severity.MEDIUM
+        and any(d in {"lib", "libs"} for d in dirs)
+    ):
+        adj_confidence = Confidence.LOW
+        adj_severity = Severity.LOW
+
     is_migration_path = any(d in _MIGRATION_DIRS for d in dirs) or any(
         dirs[i] in _MIGRATION_DIRS and dirs[i + 1] == "versions" for i in range(len(dirs) - 1)
     )
