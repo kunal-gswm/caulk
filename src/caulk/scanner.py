@@ -611,7 +611,10 @@ class CaulkScanner:
             else:
                 project_rules.append(rule)
 
+        precomputed_source_texts: dict[str, str] = {}
+        precomputed_py_asts: dict[str, ast.AST] = {}
         for file in inventory.files:
+            before_count = len(raw_findings)
             for rule in file_rules:
                 if rule.applies_to_file(file):
                     try:
@@ -621,6 +624,14 @@ class CaulkScanner:
                         context.record_diagnostic(
                             f"Rule {rule.rule_id} failed on {file.rel_path}: {type(err).__name__}"
                         )
+            if len(raw_findings) > before_count:
+                norm_p = normalize_repo_path(file.rel_path)
+                if file.path in context._file_cache:
+                    precomputed_source_texts[norm_p] = context._file_cache[file.path]
+                if file.path in context._ast_cache:
+                    cached_ast = context._ast_cache[file.path]
+                    if cached_ast is not None:
+                        precomputed_py_asts[norm_p] = cached_ast
 
         for rule in project_rules:
             try:
@@ -740,19 +751,13 @@ class CaulkScanner:
                     inline_suppressions += 1
             else:
                 active_raw_findings.append(f)
-        finding_paths = {normalize_repo_path(f.file_path) for f in active_raw_findings}
-        precomputed_source_texts: dict[str, str] = {}
-        precomputed_py_asts: dict[str, ast.AST] = {}
-        for df in inventory.files:
-            norm_p = normalize_repo_path(df.rel_path)
-            if norm_p not in finding_paths:
-                continue
-            if df.path in context._file_cache:
-                precomputed_source_texts[norm_p] = context._file_cache[df.path]
-            if df.path in context._ast_cache:
-                cached_ast = context._ast_cache[df.path]
-                if cached_ast is not None:
-                    precomputed_py_asts[norm_p] = cached_ast
+        active_paths = {normalize_repo_path(f.file_path) for f in active_raw_findings}
+        precomputed_source_texts = {
+            p: t for p, t in precomputed_source_texts.items() if p in active_paths
+        }
+        precomputed_py_asts = {
+            p: tree for p, tree in precomputed_py_asts.items() if p in active_paths
+        }
         context.clear_caches()
 
         if len(inventory.files) == 0:

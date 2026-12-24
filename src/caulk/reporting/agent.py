@@ -85,7 +85,6 @@ def _extract_secret_literals(rule_id: str, raw: str) -> list[str]:
                     break
     elif rule_id == "SEC006":
         s = raw.strip()
-        vals.append(s)
         m = re.search(r"://[^:/@\s]+:([^\s<>]+)@", s)
         if m:
             vals.append(m.group(1))
