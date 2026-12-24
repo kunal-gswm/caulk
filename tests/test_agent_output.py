@@ -417,6 +417,20 @@ def test_agent_redaction_zero_trailing_chars_across_secret_rules(tmp_path: Path)
             content="postgres://myadmin:SuperSecretPass99@db.internal:5432/prod",
         ),
         Finding(
+            rule_id="SEC006",
+            title="DB URL special chars",
+            description="DB",
+            severity=Severity.MEDIUM,
+            confidence=Confidence.MEDIUM,
+            category=FindingCategory.SECRET,
+            file_path="src/db2.py",
+            line_number=1,
+            evidence="postgres://myadmin2:p@ss/w0rd99@db.internal:5432/prod",
+            impact="i",
+            remediation="r",
+            content="postgres://myadmin2:p@ss/w0rd99@db.internal:5432/prod",
+        ),
+        Finding(
             rule_id="SEC007",
             title="Hardcoded",
             description="Hardcoded",
@@ -430,12 +444,26 @@ def test_agent_redaction_zero_trailing_chars_across_secret_rules(tmp_path: Path)
             remediation="r",
             content='signing_secret = "zQ9mKp2xL7vN4wR8tY3b"',
         ),
+        Finding(
+            rule_id="SEC009",
+            title="Provider",
+            description="Provider",
+            severity=Severity.CRITICAL,
+            confidence=Confidence.HIGH,
+            category=FindingCategory.SECRET,
+            file_path="src/pay.py",
+            line_number=1,
+            evidence="Stripe Live Key detected: sk_li****************xyz",
+            impact="i",
+            remediation="r",
+            content="sk_live_" + "1234567890abcdef12345xyz",
+        ),
     ]
     res = ScanResult(
         caulk_version="0.8.1",
         target_path=str(tmp_path),
         findings=findings,
-        summary=ScanSummary(files_scanned=5, total_findings=5),
+        summary=ScanSummary(files_scanned=7, total_findings=7),
     )
     out = generate_agent_report(res, root_path=tmp_path, include_low=True)
     assert "MIIEowIB" not in out
@@ -444,4 +472,8 @@ def test_agent_redaction_zero_trailing_chars_across_secret_rules(tmp_path: Path)
     assert "AAAAAAAA" not in out
     assert "SuperSecretPass99" not in out
     assert "myadmin" not in out
+    assert "w0rd99" not in out
+    assert "myadmin2" not in out
     assert "zQ9mKp2xL7vN4wR8tY3b" not in out
+    assert "xyz" not in out
+    assert "[REDACTED_PROVIDER_TOKEN]" in out

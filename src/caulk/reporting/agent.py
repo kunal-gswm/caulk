@@ -37,8 +37,8 @@ _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 _AWS_REDACTED_RE = re.compile(r"(AKIA|ASIA)(?:\*{4,}[0-9A-Z]*|[0-9A-Z]{16})")
 _SLACK_TOKEN_RE = re.compile(r"\b(xox[bpora]-|xapp-)[^\s\"'`]+")
-_URI_CREDS_RE = re.compile(r"(://)[^\s/@]+@")
-_SEC007_ASSIGN_RE = re.compile(r"^([^:=]{1,64}[:=]\s*).*$")
+_URI_CREDS_RE = re.compile(r"(://)[^\s\"'`<>]+@")
+_SEC007_ASSIGN_RE = re.compile(r"^([^:=]{1,120}[:=]\s*).*$")
 _INLINE_SECRET_KV_RE = re.compile(
     r"""(?i)\b(pw|pwd|passwd|password|secret|token|api_key|apikey|auth_token|client_secret)\s*([=:])\s*(['"])([^'"\r\n]{1,120})\3"""
 )
@@ -64,6 +64,8 @@ def redact_agent_evidence(evidence: str, rule_id: str) -> str:
         return "[REDACTED_PRIVATE_KEY]"
     if rule_id == "SEC008":
         return "Tracked .env file contains credential-like assignment ([REDACTED])"
+    if rule_id == "SEC009":
+        return "[REDACTED_PROVIDER_TOKEN]"
 
     redacted = sanitize_evidence(evidence)
     # RFC §8: AWS Access Key IDs show 4-char prefix only (0 trailing chars)
@@ -71,7 +73,10 @@ def redact_agent_evidence(evidence: str, rule_id: str) -> str:
     redacted = _SLACK_TOKEN_RE.sub(r"\1[REDACTED_SLACK_TOKEN]", redacted)
     redacted = _URI_CREDS_RE.sub(r"\1[REDACTED]@", redacted)
     if rule_id == "SEC007":
-        redacted = _SEC007_ASSIGN_RE.sub(r'\1"[REDACTED]"', redacted)
+        if _SEC007_ASSIGN_RE.match(redacted):
+            redacted = _SEC007_ASSIGN_RE.sub(r'\1"[REDACTED]"', redacted)
+        else:
+            redacted = "[REDACTED]"
     # Mask inline literal passwords/tokens even in SAST/CONFIG/WEB/LOGS lines
     redacted = _INLINE_SECRET_KV_RE.sub(r"\1\2\3[REDACTED]\3", redacted)
     redacted = _INLINE_PLAIN_KV_RE.sub(r"\1=[REDACTED]", redacted)
