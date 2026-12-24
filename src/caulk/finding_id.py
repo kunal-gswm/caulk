@@ -523,11 +523,25 @@ def assign_finding_ids_with_stats(
 
     Returns ([(finding, finding_id), ...], {category_value: duplicate_fallback_count}).
     """
+    assigned_anchors, dup_by_category = assign_finding_ids_and_anchors(
+        findings, root_path=root_path, source_texts=source_texts
+    )
+    assigned = [(f, fid) for f, fid, _ in assigned_anchors]
+    return assigned, dup_by_category
+
+
+def assign_finding_ids_and_anchors(
+    findings: Sequence[Finding],
+    *,
+    root_path: Path | None = None,
+    source_texts: Mapping[str, str] | None = None,
+) -> tuple[list[tuple[Finding, str, str]], dict[str, int]]:
+    """Compute (finding, finding_id, anchor) for every finding plus occurrence_index>0 counts."""
     text_cache: dict[str, str | None] = {}
     lines_cache: dict[str, list[str] | None] = {}
     py_cache: dict[str, _PyFileIndex | None] = {}
 
-    base_tuples: list[tuple[int, Finding, str, tuple[str, ...]]] = []
+    base_tuples: list[tuple[int, Finding, str, str, tuple[str, ...]]] = []
     for idx, f in enumerate(findings):
         norm_path = normalize_repo_path(f.file_path)
         text = _load_source_text(norm_path, root_path, source_texts, text_cache)
@@ -539,8 +553,14 @@ def assign_finding_ids_with_stats(
             else:
                 py_cache[norm_path] = None
 
+        var_name = _extract_var_or_key(
+            norm_path, f.line_number, lines_cache[norm_path], py_cache[norm_path]
+        )
+        anchor = _extract_anchor(
+            f, norm_path, lines_cache[norm_path], py_cache[norm_path], var_name
+        )
         base = _base_identity_tuple(f, norm_path, lines_cache[norm_path], py_cache[norm_path])
-        base_tuples.append((idx, f, norm_path, base))
+        base_tuples.append((idx, f, norm_path, anchor, base))
 
     # Deterministic order for occurrence_index assignment, independent of input order/severity.
     ordered = sorted(
@@ -550,22 +570,22 @@ def assign_finding_ids_with_stats(
             item[1].line_number if item[1].line_number is not None else 0,
             item[1].column,
             item[1].rule_id,
-            item[3],
+            item[4],
         ),
     )
 
     counts: dict[tuple[str, ...], int] = defaultdict(int)
     dup_by_category: dict[str, int] = defaultdict(int)
-    ids_by_idx: dict[int, str] = {}
+    ids_by_idx: dict[int, tuple[str, str]] = {}
 
-    for idx, f, _norm_path, base in ordered:
+    for idx, f, _norm_path, anchor, base in ordered:
         occ = counts[base]
         counts[base] = occ + 1
         if occ > 0:
             dup_by_category[f.category.value] += 1
-        ids_by_idx[idx] = _format_finding_id(f.rule_id, (*base, str(occ)))
+        ids_by_idx[idx] = (_format_finding_id(f.rule_id, (*base, str(occ))), anchor)
 
-    assigned = [(f, ids_by_idx[idx]) for idx, f in enumerate(findings)]
+    assigned = [(f, ids_by_idx[idx][0], ids_by_idx[idx][1]) for idx, f in enumerate(findings)]
     return assigned, dict(dup_by_category)
 
 

@@ -301,6 +301,7 @@ class ScanResult:
     summary: ScanSummary
     scan_timestamp: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
     errors: list[str] = field(default_factory=list)
+    not_checked_records: list[dict[str, Any]] = field(default_factory=list, repr=False)
 
     def has_findings_above(self, threshold: Severity) -> bool:
         """Check if any finding meets or exceeds the given severity threshold."""

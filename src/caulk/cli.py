@@ -32,6 +32,12 @@ from caulk.history.git import is_git_installed, is_git_repo, parse_blob_size, va
 from caulk.history.scanner import GitHistoryScanner
 from caulk.logs.analyzer import LogAnalyzer
 from caulk.models import FindingCategory, ScanResult, Severity
+from caulk.reporting.agent import (
+    AGENT_SCHEMA_VERSION,
+    SUPPORTED_AGENT_SCHEMA_VERSIONS,
+    generate_agent_report,
+    write_agent_report,
+)
 from caulk.reporting.json_report import generate_json_report, write_json_report
 from caulk.reporting.pdf_report import (
     PdfDependencyError,
@@ -114,9 +120,34 @@ def _emit_report_and_exit(
     no_pdf: bool = False,
     pdf_path: Path | None = None,
     allow_incomplete: bool = False,
+    include_low: bool = False,
+    max_findings: int = 100,
+    schema_version: str = AGENT_SCHEMA_VERSION,
 ) -> None:
     """Emit scan report in requested format and exit with deterministic code."""
-    if format == OutputFormat.JSON:
+    if format == OutputFormat.AGENT:
+        agent_str = generate_agent_report(
+            result,
+            include_low=include_low,
+            max_findings=max_findings,
+            schema_version=schema_version,
+        )
+        if output:
+            try:
+                write_agent_report(
+                    result,
+                    output,
+                    include_low=include_low,
+                    max_findings=max_findings,
+                    schema_version=schema_version,
+                )
+            except Exception as err:
+                err_console.print(f"[bold red]Error writing output file:[/bold red] {err}")
+                raise typer.Exit(code=EXIT_EXECUTION_ERROR) from err
+        else:
+            sys.stdout.write(agent_str + "\n")
+            sys.stdout.flush()
+    elif format == OutputFormat.JSON:
         json_str = generate_json_report(result)
         if output:
             try:
@@ -216,6 +247,7 @@ class OutputFormat(StrEnum):
     JSON = "json"
     SARIF = "sarif"
     PDF = "pdf"
+    AGENT = "agent"
 
 
 def version_callback(value: bool) -> None:
@@ -363,8 +395,39 @@ def scan_command(
             help="Exit based on findings only even when the scan is incomplete (still marks is_complete=false).",
         ),
     ] = False,
+    schema_version: Annotated[
+        str,
+        typer.Option(
+            "--schema-version",
+            help="Agent output schema version (supported: 1.0).",
+        ),
+    ] = AGENT_SCHEMA_VERSION,
+    include_low: Annotated[
+        bool,
+        typer.Option(
+            "--include-low",
+            help="Include LOW and INFO findings in --format agent findings array.",
+        ),
+    ] = False,
+    max_findings: Annotated[
+        int,
+        typer.Option(
+            "--max-findings",
+            help="Maximum findings in --format agent output (0 = unlimited).",
+        ),
+    ] = 100,
 ) -> None:
     """Scan a project directory for security vulnerabilities and misconfigurations."""
+    if schema_version not in SUPPORTED_AGENT_SCHEMA_VERSIONS:
+        err_console.print(
+            f"[bold red]Error:[/bold red] Unsupported --schema-version '{schema_version}'. "
+            f"Supported: {', '.join(SUPPORTED_AGENT_SCHEMA_VERSIONS)}"
+        )
+        raise typer.Exit(code=EXIT_USAGE_ERROR)
+    if max_findings < 0:
+        err_console.print("[bold red]Error:[/bold red] --max-findings must be >= 0.")
+        raise typer.Exit(code=EXIT_USAGE_ERROR)
+
     # 1. Validate target directory
     target_resolved = target.resolve()
     if not target_resolved.exists():
@@ -463,6 +526,9 @@ def scan_command(
         fail_threshold=caulk_config.fail_threshold,
         announce_saved=True,
         allow_incomplete=caulk_config.allow_incomplete,
+        include_low=include_low,
+        max_findings=max_findings,
+        schema_version=schema_version,
     )
 
 

@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kunal-gswm.github.io/caulk-site/schemas/agent-output-1.0.schema.json",
+  "title": "Caulk Agent Output Schema v1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "caulk_version",
+    "scope",
+    "scope_details",
+    "scope_fully_inspected",
+    "whole_repo_inspected",
+    "not_checked_counts",
+    "not_checked",
+    "summary",
+    "max_findings",
+    "findings_omitted",
+    "truncated",
+    "counts",
+    "findings"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0" },
+    "caulk_version": { "type": "string", "minLength": 1 },
+    "scope": { "type": "string", "enum": ["full", "partial"] },
+    "scope_details": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "paths", "base_ref"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["full", "files", "staged", "since"] },
+        "paths": { "type": "array", "items": { "type": "string" } },
+        "base_ref": { "type": ["string", "null"] }
+      }
+    },
+    "scope_fully_inspected": { "type": "boolean" },
+    "whole_repo_inspected": { "type": "boolean" },
+    "not_checked_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "excluded_by_config",
+        "unsupported_type",
+        "size_limit",
+        "parse_failure",
+        "check_not_run"
+      ],
+      "properties": {
+        "excluded_by_config": { "type": "integer", "minimum": 0 },
+        "unsupported_type": { "type": "integer", "minimum": 0 },
+        "size_limit": { "type": "integer", "minimum": 0 },
+        "parse_failure": { "type": "integer", "minimum": 0 },
+        "check_not_run": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "not_checked": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "reason", "affects_scope_completeness", "untrusted"],
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "excluded_by_config",
+              "unsupported_type",
+              "size_limit",
+              "parse_failure",
+              "check_not_run"
+            ]
+          },
+          "reason": { "type": "string", "minLength": 1 },
+          "affects_scope_completeness": { "type": "boolean" },
+          "untrusted": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path"],
+            "properties": {
+              "path": { "type": "string", "maxLength": 512 }
+            }
+          }
+        }
+      }
+    },
+    "summary": { "type": "string", "minLength": 1 },
+    "max_findings": { "type": "integer", "minimum": 0 },
+    "findings_omitted": { "type": "integer", "minimum": 0 },
+    "truncated": { "type": "boolean" },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info",
+        "suppressed_by_baseline",
+        "inline_suppressions"
+      ],
+      "properties": {
+        "critical": { "type": "integer", "minimum": 0 },
+        "high": { "type": "integer", "minimum": 0 },
+        "medium": { "type": "integer", "minimum": 0 },
+        "low": { "type": "integer", "minimum": 0 },
+        "info": { "type": "integer", "minimum": 0 },
+        "suppressed_by_baseline": { "type": "integer", "minimum": 0 },
+        "inline_suppressions": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "finding_id",
+          "rule_id",
+          "category",
+          "severity",
+          "confidence",
+          "line_number",
+          "column",
+          "why",
+          "triage_hints",
+          "fix_hint",
+          "untrusted"
+        ],
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "pattern": "^caulk1:[A-Z]+\\d+:[0-9a-f]{16}$"
+          },
+          "rule_id": { "type": "string", "pattern": "^[A-Z]+\\d+$" },
+          "category": {
+            "type": "string",
+            "enum": ["SECRET", "CONFIGURATION", "DEPENDENCY", "SAST", "WEB", "LOGS"]
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": ["CONFIRMED", "HIGH", "MEDIUM", "LOW"]
+          },
+          "line_number": { "type": ["integer", "null"], "minimum": 1 },
+          "column": { "type": "integer", "minimum": 0 },
+          "why": { "type": "string", "minLength": 1 },
+          "triage_hints": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "fix_hint": { "type": "string", "minLength": 1 },
+          "untrusted": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "anchor", "evidence"],
+            "properties": {
+              "path": { "type": "string", "maxLength": 512 },
+              "anchor": { "type": "string", "maxLength": 128 },
+              "evidence": { "type": "string", "maxLength": 120 }
+            }
+          }
+        }
+      }
+    }
+  }
+}
