@@ -1,0 +1,174 @@
+name: Strict PR Mode Upper-Bound Measurement (Temporary)
+
+on:
+  push:
+    branches:
+      - chore/strict-pr-measure
+
+permissions:
+  contents: read
+
+jobs:
+  measure-strict:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - name: Measure strict PR escalation upper bound (no secret values or paths)
+        run: |
+          python - <<'PY'
+          import json, math, re, shutil, subprocess, tempfile
+          from pathlib import Path
+          from caulk.models import Severity, normalize_repo_path
+          from caulk.scanner import CaulkScanner
+
+          TARGET_RULES = ("SEC001", "SEC002", "SEC003", "SEC005", "SEC009")
+
+          def parse_repos(path: Path, limit: int | None = None):
+              items = []
+              for line in path.read_text(encoding="utf-8").splitlines():
+                  m = re.match(r"^\|\s*\d+\s*\|[^|]*\|\s*`([^`]+)`\s*\|(?:[^|]*\|)?\s*`([0-9a-f]{40})`\s*\|", line)
+                  if m:
+                      items.append((m.group(1), m.group(2)))
+                      if limit and len(items) >= limit:
+                          break
+              return items
+
+          def classify_path(rel_path: str) -> str:
+              p = rel_path.lower().replace("\\", "/")
+              parts = [x for x in p.split("/") if x]
+              dirs = set(parts[:-1])
+              name = parts[-1] if parts else ""
+              if dirs & {"locales", "locale", "i18n", "translations", "lang"}:
+                  return "i18n"
+              if dirs & {"vendor", "vendors", "third_party", "node_modules"} or name.endswith((".min.js", ".bundle.js")):
+                  return "vendor"
+              if dirs & {"docs", "doc"} or name.endswith((".md", ".rst", ".adoc")):
+                  return "doc"
+              if dirs & {"example", "examples", "example_app", "samples", "sample", "demo", "demos"} or "example" in name or "sample" in name:
+                  return "example"
+              if (
+                  dirs & {"test", "tests", "__tests__", "unittests", "unittest", "fixtures", "fixture", "__mocks__", "__fixtures__", "testdata", "e2e", "loadtests", "visual-tests"}
+                  or name in {"tests.py", "test.py", "conftest.py", "testing.py"}
+                  or name.startswith("test_")
+                  or "_test." in name
+                  or "_tests." in name
+                  or ".test." in name
+                  or ".spec." in name
+              ):
+                  return "test"
+              return "other"
+
+          def shannon_entropy(s: str) -> float:
+              if not s:
+                  return 0.0
+              counts = {}
+              for ch in s:
+                  counts[ch] = counts.get(ch, 0) + 1
+              n = len(s)
+              return -sum((c / n) * math.log2(c / n) for c in counts.values())
+
+          def extract_signals(rule_id: str, rel_path: str, raw: str, repo_root: Path) -> dict:
+              p_lower = rel_path.lower()
+              raw_s = (raw or "").strip()
+              sig = {
+                  "ext": Path(rel_path).suffix.lower(),
+                  "path_has_test_kw": any(k in p_lower for k in ("test", "spec", "mock", "fixture", "sample", "example", "doc", "demo", "dummy", "fake", "snakeoil")),
+                  "entropy": round(shannon_entropy(raw_s), 2),
+                  "raw_len": len(raw_s),
+              }
+              low = raw_s.lower()
+              sig["val_has_placeholder_kw"] = any(k in low for k in ("example", "dummy", "fake", "test", "sample", "placeholder", "changeme", "xxxx", "0000", "1234", "abcd", "deadbeef"))
+              if rule_id == "SEC001":
+                  m = re.search(r"-----BEGIN\s+([A-Z0-9 ]+?)-----", raw_s)
+                  sig["pem_type"] = m.group(1) if m else "unknown"
+                  body_lines = [ln.strip() for ln in raw_s.splitlines() if ln.strip() and not ln.strip().startswith("-----")]
+                  body = "".join(body_lines)
+                  sig["body_len"] = len(body)
+                  fp = repo_root / rel_path
+                  try:
+                      ftxt = fp.read_text(encoding="utf-8", errors="replace")
+                      sig["file_has_cert"] = "BEGIN CERTIFICATE" in ftxt
+                      sig["file_has_snakeoil_or_test"] = any(k in ftxt.lower() for k in ("snakeoil", "self-signed", "test key", "unit test", "example", "fixture", "dummy", "localhost"))
+                  except Exception:
+                      sig["file_has_cert"] = False
+                      sig["file_has_snakeoil_or_test"] = False
+              elif rule_id == "SEC002":
+                  sig["prefix"] = raw_s[:4]
+                  sig["unique_chars"] = len(set(raw_s[4:]))
+              elif rule_id == "SEC003":
+                  sig["prefix"] = raw_s.split("_", 1)[0] + "_" if "_" in raw_s else raw_s[:4]
+                  sig["unique_chars"] = len(set(raw_s))
+              elif rule_id == "SEC005":
+                  sig["is_webhook"] = "hooks.slack.com" in raw_s
+                  sig["prefix"] = "webhook" if sig["is_webhook"] else raw_s[:5]
+                  sig["unique_chars"] = len(set(raw_s))
+              elif rule_id == "SEC009":
+                  sig["prefix"] = raw_s[:8]
+                  sig["unique_chars"] = len(set(raw_s))
+              return sig
+
+          repos = (
+              parse_repos(Path("eval/head_to_head_repos.md"), 15)
+              + parse_repos(Path("eval/holdout_round6.md"), 10)
+              + parse_repos(Path("eval/holdout_round7.md"), 10)
+          )
+          assert len(repos) == 35
+          chunk = int("${{ matrix.chunk }}")
+          slice_repos = repos[chunk * 5 : (chunk + 1) * 5]
+
+          repo_rows = []
+          findings_rows = []
+
+          for idx, (slug, sha) in enumerate(slice_repos):
+              repo_idx = chunk * 5 + idx
+              td = Path(tempfile.mkdtemp(prefix=f"caulk-st-{repo_idx}-"))
+              try:
+                  subprocess.run(["git", "init"], cwd=td, check=True, capture_output=True)
+                  subprocess.run(["git", "remote", "add", "origin", f"https://github.com/{slug}.git"], cwd=td, check=True, capture_output=True)
+                  subprocess.run(["git", "fetch", "--depth", "1", "origin", sha], cwd=td, check=True, capture_output=True)
+                  subprocess.run(["git", "checkout", "FETCH_HEAD"], cwd=td, check=True, capture_output=True)
+
+                  res = CaulkScanner().scan(td)
+                  already_fails_high = any(f.severity >= Severity.HIGH for f in res.findings)
+                  escalated_rules_in_repo = set()
+
+                  for f in res.findings:
+                      if f.rule_id not in TARGET_RULES:
+                          continue
+                      if f.severity >= Severity.HIGH:
+                          continue
+                      # Finding is currently below HIGH gate due to path calibration/cap
+                      p_cls = classify_path(f.file_path)
+                      sig = extract_signals(f.rule_id, f.file_path, f.content or "", td)
+                      escalated_rules_in_repo.add(f.rule_id)
+                      findings_rows.append({
+                          "repo_idx": repo_idx,
+                          "rule_id": f.rule_id,
+                          "path_class": p_cls,
+                          "current_sev": f.severity.value,
+                          "signals": sig,
+                      })
+
+                  repo_rows.append({
+                      "repo_idx": repo_idx,
+                      "already_fails_high": already_fails_high,
+                      "escalated_rules": sorted(escalated_rules_in_repo),
+                  })
+              finally:
+                  shutil.rmtree(td, ignore_errors=True)
+
+          with open(f"st-{chunk}.json", "w", encoding="utf-8") as fh:
+              json.dump({"chunk": chunk, "repo_rows": repo_rows, "findings_rows": findings_rows}, fh)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: st-${{ matrix.chunk }}
+          path: st-${{ matrix.chunk }}.json
