@@ -454,6 +454,7 @@ class SlackWebhookRule(Rule):
                             file_path=file.rel_path,
                             line_number=line_num,
                             evidence=f"{prefix}-[REDACTED_SLACK_TOKEN]",
+                            severity=Severity.CRITICAL,
                             column=match.start(1),
                             content=full_token,
                         )
@@ -1200,7 +1201,7 @@ class ProviderTokenRule(Rule):
 
     rule_id = "SEC009"
     title = "Provider API or Package Registry Token Detected"
-    description = "A high-signal third-party provider token (Stripe, Slack, PyPI, or npm) was detected in source code."
+    description = "A high-signal third-party provider token (Stripe, PyPI, npm, OpenAI, or Anthropic) was detected in source code."
     severity = Severity.CRITICAL
     confidence = Confidence.HIGH
     category = FindingCategory.SECRET
@@ -1218,7 +1219,6 @@ class ProviderTokenRule(Rule):
 
     _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
         ("Stripe Live Key", re.compile(r"\b((?:sk|rk)_live_[0-9a-zA-Z]{24,})\b")),
-        ("Slack Token", re.compile(r"\b(xox[bpoas]-[0-9]{10,}-[0-9a-zA-Z\-]{10,})\b")),
         ("PyPI API Token", re.compile(r"\b(pypi-AgEIcHlwaS5vcmc[A-Za-z0-9\-_]{50,})\b")),
         ("npm Access Token", re.compile(r"\b(npm_[A-Za-z0-9]{36})\b")),
         ("OpenAI API Key", re.compile(r"\b(sk-(?:proj|svcacct)-[A-Za-z0-9\-_]{20,})\b")),

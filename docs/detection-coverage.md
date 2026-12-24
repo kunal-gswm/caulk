@@ -14,11 +14,16 @@ Caulk emphasizes high-confidence, deterministic detections. This document outlin
 | `SEC002` | AWS Access Key ID Detected | `CRITICAL` | `HIGH` | All files | Detects 20-character AWS Access Key IDs (`AKIA` / `ASIA` prefixes), excluding uniform dummy character runs. |
 | `SEC003` | GitHub Personal Access Token Detected | `CRITICAL` | `HIGH` | All files | Detects personal access tokens, fine-grained tokens, and OAuth keys (`ghp_`, `github_pat_`, `gho_`, `ghs_`). |
 | `SEC004` | Google Cloud API Key Detected | `MEDIUM` | `MEDIUM` | All files | Detects 39-character Google Cloud/Firebase API keys (`AIza` prefix). |
-| `SEC005` | Slack Incoming Webhook URL / Token Detected | `HIGH` | `HIGH` | All files | Detects unauthenticated incoming Slack webhook URLs (`https://hooks.slack.com/services/...`) and structured Slack API/app tokens (`xoxb-`, `xoxp-`, `xoxa-`, `xoxr-` with numeric ID segments, and `xapp-`). |
+| `SEC005` | Slack Incoming Webhook URL / Token Detected | `CRITICAL` / `HIGH` | `HIGH` | All files | Detects unauthenticated incoming Slack webhook URLs (`https://hooks.slack.com/services/...`, `HIGH`) and structured Slack API/app tokens (`xoxb-`, `xoxp-`, `xoxa-`, `xoxr-` with numeric ID segments, and `xapp-`, `CRITICAL`). `SEC005` is the sole owner of Slack webhooks and Slack API/app tokens. |
 | `SEC006` | Database Connection String with Credentials | `MEDIUM` | `MEDIUM` | All files | Detects database connection URIs (`postgres://`, `mysql://`, `mongodb://`, `redis://`) containing embedded non-placeholder credentials. |
 | `SEC007` | Hardcoded Secret Assigned to Credential Variable | `MEDIUM` | `MEDIUM` | Source code & configs | Detects quoted/unquoted assignments to credential variables (including prefixed names like `db_password`, `jwt_secret`, `aws_secret_key`) with non-placeholder values. `.json` files under locale/translation directories (`i18n/`, `locales/`, `translations/`, `lang/`) are not checked by `SEC007` (by design), while source/config files under those directories are scanned normally. |
 | `SEC008` | Sensitive Environment File Committed to Repository | `MEDIUM` | `MEDIUM` | `.env*` | Detects `.env`, `.env.local`, `.env.production` files containing plausible credential assignments. Does not flag `.env.example` or templates. |
-| `SEC009` | Provider API or Package Registry Token Detected | `CRITICAL` | `HIGH` | All files | Detects high-signal Stripe live keys, Slack tokens (`xox*`), PyPI API tokens, and npm access tokens. |
+| `SEC009` | Provider API or Package Registry Token Detected | `CRITICAL` | `HIGH` | All files | Detects high-signal Stripe live keys, PyPI API tokens, npm access tokens, OpenAI keys, and Anthropic keys. Yields on Slack spans owned by `SEC005`. |
+
+**Rule Ownership & Deduplication (`SEC005` vs `SEC009`):**
+- **Ownership:** `SEC005` owns Slack incoming webhooks and Slack API/app tokens (`xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, `xapp-`). `SEC009` handles non-Slack provider-prefixed tokens and yields on Slack spans owned by `SEC005` so one credential produces one finding.
+- **Severity & Confidence Resolution:** To preserve the highest severity previously emitted, `SEC005` reports `CRITICAL` (`HIGH` confidence) for `xox*`/`xapp` Slack API/app tokens in production paths and `HIGH` (`HIGH` confidence) for incoming webhook URLs, capped at `MEDIUM` severity (`LOW` confidence) in test/fixture/doc paths.
+- **Supporting Rule Information:** Only the owning rule (`SEC005`) is emitted as a finding; `SEC009` does not emit a duplicate finding for Slack tokens, and `SEC005` serves as the single canonical rule ID for Slack credentials in triage, JSON, SARIF, and baselines.
 
 ### B. Security Configuration (`CONFIGURATION`)
 

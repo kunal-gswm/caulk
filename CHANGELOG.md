@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- **`SEC005` / `SEC009` Slack Rule Ownership (Behavior Changes):**
+  - Slack API/app tokens (`xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, `xapp-`) and Slack incoming webhooks are now reported once, owned solely by `SEC005` (`SEC009` handles non-Slack provider tokens and yields on Slack spans).
+  - Existing Slack token findings that `SEC009` previously reported now use rule ID `SEC005`, so baselines containing those `SEC009` entries will report a new `SEC005` finding until regenerated.
+  - Preserved the highest severity previously emitted: `SEC005` reports `CRITICAL` for `xox*`/`xapp` tokens in production paths and `HIGH` for webhooks, capped at `MEDIUM` in test/doc paths. *(Not independently evaluated.)*
 - **`SAST003` Non-Constant `eval`/`exec`/`compile` Advisories:** Non-constant arguments passed to `eval()`, `exec()`, or `compile()` (including `builtins` aliases) are now flagged at `MEDIUM` severity as dangerous-pattern advisories, not confirmed vulnerabilities (`CRITICAL` when tainted by untrusted web or `argv` input; downgraded to `LOW` in test/fixture/example/doc paths, and in `lib/`/`libs/` vendored directories for non-tainted advisories only). Static constants, `ast.literal_eval()`, and module-rebound `eval`/`exec`/`compile` names remain unflagged, and nested `exec(compile(...))` expressions emit a single finding. *(Not independently evaluated.)*
 
 ---
