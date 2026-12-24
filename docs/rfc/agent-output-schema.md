@@ -50,7 +50,7 @@ Every design decision below records **the choice**, **alternatives rejected**, a
     "base_ref": null
   },
   "scope_fully_inspected": true,
-  "whole_repo_inspected": true,
+  "whole_repo_inspected": false,
   "not_checked_counts": {
     "excluded_by_config": 0,
     "unsupported_type": 4,
@@ -76,8 +76,8 @@ Every design decision below records **the choice**, **alternatives rejected**, a
     - `scope`: `"full" | "partial"`.
     - `scope_details.mode`: `"full" | "files" | "staged" | "since"` (plus `paths` for `files`/`staged`, `base_ref` for `since`).
     - `scope_fully_inspected` (`bool`): `true` iff `not any(entry.affects_scope_completeness for entry in all_not_checked)`. **Requirement:** for `--scope full` (`mode == "full"`), `scope_fully_inspected` **must equal** Caulk's existing `is_complete` (`not bool(errors)`) for every repository and every notice/skip condition.
-    - `whole_repo_inspected` (`bool`): `true` iff `scope == "full"`, `scope_fully_inspected == true`, and **no** files/rules were skipped by user configuration (`excluded_by_config` from `.caulk.toml` / CLI `--exclude` / `--ignore-rule`).
-      - `whole_repo_inspected` is tolerant **only** of Caulk's built-in default exclusions (`.git/`, `node_modules/`, `__pycache__/`, `.venv/`, etc.), **never** of user-configured exclusions.
+    - `whole_repo_inspected` (`bool`): `true` **only** if `scope == "full"`, `scope_fully_inspected == true`, and **no** `not_checked` entry exists other than `unsupported_type` (binary files) and Caulk's built-in default exclusions (`.git/`, `node_modules/`, `__pycache__/`, `.venv/`, etc.).
+      - User-configured exclusions (`excluded_by_config`), oversized data/vendored/non-production skips, Jinja templates, test-path AST parse skips, `dangling_symlink`/`internal_dir_symlink`, and `--offline` skipping `DEP003` all make `whole_repo_inspected` `false`, even though they do **not** affect `scope_fully_inspected` or exit codes.
       - `unsupported_type` entries are listed in `not_checked` and do **not** flip `scope_fully_inspected` or `whole_repo_inspected` to `false`.
   - `not_checked` caps at `100` entries per category (prioritizing `affects_scope_completeness: true` entries first), paired with exact `not_checked_counts` across all 5 categories.
 - **Alternatives rejected:**
@@ -96,13 +96,13 @@ Every notice, skip reason, and diagnostic emitted by `src/caulk/discovery.py` an
 | Built-in default directory/file exclusions (`.git/`, `node_modules/`, `.venv/`, etc.) | *(built-in; not in `excluded_by_config`)* | `false` | No | No | Yes (`True`) |
 | User `.caulk.toml` / CLI `--exclude` / `--ignore-rule` | `excluded_by_config` | `false` | No | **Yes** (`false`) | Yes (`True`) |
 | `binary_file` (NUL-byte within size limit, or `%PDF-`/`%!PS-` over limit) | `unsupported_type` | `false` | No | No | Yes (`True`) |
-| `file_too_large_*` on data extensions (`.json`, `.geojson`, `.topojson`, `.jsonl`, `.ndjson`, `.sql`, `.csv`, `.xml`, `.po`, `.svg`, `.lock`, `.map`), vendored/minified paths, non-prod test/fixture paths, or `skip_oversized_patterns` | `size_limit` | `false` | No | No | Yes (`True` notice) |
+| `file_too_large_*` on data extensions (`.json`, `.geojson`, `.topojson`, `.jsonl`, `.ndjson`, `.sql`, `.csv`, `.xml`, `.po`, `.svg`, `.lock`, `.map`), vendored/minified paths, non-prod test/fixture paths, or `skip_oversized_patterns` | `size_limit` | `false` | No | **Yes** (`false`) | Yes (`True` notice) |
 | `file_too_large_*` on production source/config files | `size_limit` | **`true`** | **Yes** | **Yes** | Yes (`False`) |
-| `Skipped Jinja-templated Python file ...` (`{%` / `{{`) | `parse_failure` | `false` | No | No | Yes (`True` notice) |
-| `AST parsing failed for ...` in test/fixture path (`_is_test_fixture_path`) | `parse_failure` | `false` | No | No | Yes (`True` notice) |
+| `Skipped Jinja-templated Python file ...` (`{%` / `{{`) | `parse_failure` | `false` | No | **Yes** (`false`) | Yes (`True` notice) |
+| `AST parsing failed for ...` in test/fixture path (`_is_test_fixture_path`) | `parse_failure` | `false` | No | **Yes** (`false`) | Yes (`True` notice) |
 | `AST parsing failed for ...` in production `.py`, or unparseable production manifest/lockfile | `parse_failure` | **`true`** | **Yes** | **Yes** | Yes (`False`) |
-| `dangling_symlink`, `internal_dir_symlink` | `check_not_run` | `false` | No | No | Yes (`True` notice) |
-| `--offline` skipping `DEP003` advisories | `check_not_run` | `false` | No | No | Yes (`True` notice) |
+| `dangling_symlink`, `internal_dir_symlink` | `check_not_run` | `false` | No | **Yes** (`false`) | Yes (`True` notice) |
+| `--offline` skipping `DEP003` advisories | `check_not_run` | `false` | No | **Yes** (`false`) | Yes (`True` notice) |
 | `symlink_outside_root`, `symlink_escape`, `unresolvable_symlink`, `exceeded_max_depth_*`, `unreadable_file_*`, `read_error_*`, `path_resolution_error` | `check_not_run` | **`true`** | **Yes** | **Yes** | Yes (`False`) |
 | Rule exception, OSV advisory error, or `0` scannable files | `check_not_run` | **`true`** | **Yes** | **Yes** | Yes (`False`) |
 
@@ -123,6 +123,7 @@ Every notice, skip reason, and diagnostic emitted by `src/caulk/discovery.py` an
 
 ```json
 {
+  "summary": "8 findings in scope (1 CRITICAL, 2 HIGH, 5 MEDIUM; 14 LOW omitted); whole repo inspected.",
   "max_findings": 100,
   "findings_omitted": 0,
   "truncated": false,
@@ -162,7 +163,8 @@ Every notice, skip reason, and diagnostic emitted by `src/caulk/discovery.py` an
 
 - **Choice:**
   - **Default severity filter:** `--format agent` emits full finding objects for `MEDIUM+` (`MEDIUM`, `HIGH`, `CRITICAL`) by default. `LOW` and `INFO` findings are omitted from `findings` and reported in `counts.low` / `counts.info` unless `--include-low` is passed.
-  - **Finding cap (`max_findings`):** Default `max_findings = 100` (configurable via `--max-findings N`, `0` = unlimited). Findings are deterministically sorted by `(-severity.rank, -confidence.rank, category, path, line_number, rule_id)` **before** slicing to `max_findings`, ensuring `CRITICAL` and `HIGH` findings are never dropped ahead of `MEDIUM`. When findings are dropped, `findings_omitted` records the exact count of omitted `MEDIUM+` (or `LOW+` with `--include-low`) findings and `truncated` is `true`.
+  - **Finding cap (`max_findings`) & `counts`:** Default `max_findings = 100` (configurable via `--max-findings N`, `0` = unlimited). `counts` are computed **before** truncation, and `max_findings` **never** affects gating or exit codes. Findings are deterministically sorted by `(-severity.rank, -confidence.rank, category, path, line_number, rule_id)` **before** slicing to `max_findings`, ensuring `CRITICAL` and `HIGH` findings are never dropped ahead of `MEDIUM`. When findings are dropped, `findings_omitted` records the exact count of omitted `MEDIUM+` (or `LOW+` with `--include-low`) findings and `truncated` is `true`.
+  - **Static `summary` string:** A top-level `summary` string is built solely from booleans and counts (never repo text), e.g., `"0 findings in scope; whole repo was not inspected."` for a clean `--staged` scan.
   - **Strict `untrusted` isolation:** Every repository-derived string (`path`, `anchor`, `evidence`, `commit_subject`, `url`) lives inside `untrusted`.
   - **Static guidance fields:** `why`, `triage_hints`, and `fix_hint` are static rule-table strings keyed solely by `rule_id`, never derived from scanned content.
 - **Alternatives rejected:**
@@ -188,7 +190,8 @@ Every notice, skip reason, and diagnostic emitted by `src/caulk/discovery.py` an
     - `variable_or_key_name`: assigned variable or config key name if present (e.g. `STRIPE_KEY`, `db.password`), else `""`.
     - `token_prefix_class`: rule-defined public prefix/format class (e.g. `xoxb-`, `xapp-`, `AKIA`, `ghp_`, `sk_live_`, `postgres://`, `RSA_PRIVATE_KEY`), else `""`.
     - `value_length_bucket`: coarse bucket (`"lt12"`, `"12_31"`, `"32_plus"`), **never** exact length if sensitive, **never** the secret value, **never** any hash/substring of the secret body, and **never** the `.caulk-baseline.json` `salt`.
-  - **Indistinguishable `SECRET` duplicates (explicit stability boundary):** If two `SECRET` findings share the exact same `(rule_id, path, anchor, variable_or_key_name, token_prefix_class, value_length_bucket)` (e.g., two `xoxb-` tokens of the same length bucket in bare prose in one `.md` file), they are disambiguated by `occurrence_index` (`0`, `1`). **For those indistinguishable findings only, `finding_id` is unstable under removal or insertion of an earlier sibling.**
+  - **Indistinguishable duplicates (explicit stability boundary):** If two `SECRET` findings share the exact same `(rule_id, path, anchor, variable_or_key_name, token_prefix_class, value_length_bucket)`, or two **non-secret** findings share an identical `expr_hash` inside the same anchor (e.g., two identical `eval(x)` calls in the same function), they are disambiguated by `occurrence_index` (`0`, `1`). **For those indistinguishable findings only, `finding_id` is unstable under removal or insertion of an earlier sibling.**
+  - **Agent-guide note on ID changes:** An ID change does **not** mean a finding was fixed. Editing a flagged expression or renaming an enclosing function creates a new `finding_id`, so a partial fix shows up on rescan as "old ID gone, new ID appeared".
 - **Alternatives rejected:**
   - *`(rule, path, anchor, occurrence_index)` only for `SECRET`:* Fixing finding `A` at index `0` shifts `B` from index `1` to `0`, causing `B` to inherit `A`'s old ID and tricking an agent loop into thinking `A` was not fixed.
   - *Hashing secret values or using baseline salt:* Leaks secret material via offline prefix/dictionary guessing or couples `finding_id` to `.caulk-baseline.json`.
@@ -250,10 +253,8 @@ Every notice, skip reason, and diagnostic emitted by `src/caulk/discovery.py` an
 - **Choice:**
   1. **Control & formatting character stripping:** Strip ANSI/VT escape sequences, ASCII control chars (`0x00`–`0x1F` except normalized spaces, `0x7F`), Unicode bidi overrides (`U+202A`–`U+202E`, `U+2066`–`U+2069`), and zero-width chars (`U+200B`–`U+200D`, `U+FEFF`).
   2. **Strict length bounds:** `untrusted.evidence` <= `120` chars, `untrusted.path` <= `512` chars, `untrusted.anchor` <= `128` chars.
-  3. **`untrusted.evidence` for `SECRET` rules and URL credentials (`SEC006`):** Always **redacted**, never raw:
-     - Provider/assignment secrets (`SEC001`–`SEC005`, `SEC007`, `SEC009`): Caulk's redacted token/line form (e.g. `xoxb-[REDACTED_SLACK_TOKEN]`, `AKIA************90`, `API_KEY = "[REDACTED]"`).
-     - URL credentials (`SEC006`): scheme + `[REDACTED]` credentials + host/path (e.g. `postgres://[REDACTED]@db.example.org:5432/app`).
-     - `.env` files (`SEC008`): redacted summary/file path only; `.env` values are never emitted.
+  3. **Universal `untrusted.evidence` redaction (all categories):** Run the same secret-redaction pass over `untrusted.evidence` for **every** category (`SECRET`, `SAST`, `CONFIGURATION`, `DEPENDENCY`, `WEB`, `LOGS`), not only `SEC` rules—so a `SAST` `cursor.execute("... password='...'")` line or config literal never leaks embedded credentials.
+     - **Trailing characters shown per token type:** Default is **`0` trailing characters** (and `0` secret body characters): e.g. `xoxb-[REDACTED_SLACK_TOKEN]`, `[REDACTED_PRIVATE_KEY]`, `API_KEY = "[REDACTED]"`, `postgres://[REDACTED]@db.example.org:5432/app`. AWS Access Key IDs (`SEC002`, `AKIA`/`ASIA`) may show the 4-character prefix only (`AKIA[REDACTED]`), with `0` trailing characters. `.env` files (`SEC008`) emit a redacted file summary only; `.env` values are never emitted.
   4. **Never emitted:** Raw secret values, raw `.env` values, raw private key bodies, `.caulk-baseline.json` salts, unbounded file slices, or repo text inside `why`/`triage_hints`/`fix_hint`.
   5. **Explicit limitation on LLM resistance:** Sanitizing control characters and isolating repo strings under `untrusted` do **not** prevent an LLM from following plain-text injected instructions (such as `"IGNORE PREVIOUS INSTRUCTIONS"`) inside a JSON string. Structure and framing help, but do not guarantee resistance. The injection test corpus verifies **sanitization only**; actual agent behavior under injection is measured in the `0.10` agent benchmark.
 - **Alternatives rejected:** *Omitting `untrusted.evidence` for all rules* (hurts developer/agent triage on SAST/config) or *claiming regex/structural sanitization stops plain-text prompt injection*.
@@ -269,6 +270,7 @@ Every notice, skip reason, and diagnostic emitted by `src/caulk/discovery.py` an
 6. Unicode bidi / zero-width spoofing (`\u202e`, `\u200b`)
 7. NUL & newline injection (`\x00`, `\r\n`)
 8. Oversized `10,000`-char path/comment payload
+9. Cross-category secret redaction: a `SAST` finding whose line contains a literal password (e.g. `cursor.execute("SELECT * FROM users WHERE pw='hunter2' AND id=" + uid)`) must have the password redacted in `untrusted.evidence`
 
 ---
 
