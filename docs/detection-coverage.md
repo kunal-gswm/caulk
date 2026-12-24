@@ -25,6 +25,26 @@ Caulk emphasizes high-confidence, deterministic detections. This document outlin
 - **Severity & Confidence Resolution:** To preserve the highest severity previously emitted, `SEC005` reports `CRITICAL` (`HIGH` confidence) for `xox*`/`xapp` Slack API/app tokens in production paths and `HIGH` (`HIGH` confidence) for incoming webhook URLs, capped at `MEDIUM` severity (`LOW` confidence) in test/fixture/doc paths.
 - **Supporting Rule Information:** Only the owning rule (`SEC005`) is emitted as a finding; `SEC009` does not emit a duplicate finding for Slack tokens, and `SEC005` serves as the single canonical rule ID for Slack credentials in triage, JSON, SARIF, and baselines.
 
+#### Known Limitations (`SEC007` Variable-Name Allowlist)
+- Provider-named assignments without an explicit `api_key`/`auth_token`/`secret_key`-style suffix (such as `SLACK_TOKEN = "..."`) and bare `SECRET = "..."` / `TOKEN = "..."` assignments in code files are **not** flagged by `SEC007`, because `is_sensitive_credential_name()` runs with `include_generic=False` and requires a matching suffix in `_CREDENTIAL_TWO_TOKEN_SUFFIXES` (or `password`/`passwd`).
+- `.env` files behave differently: `SEC008` flags committed `.env` files containing plausible credential assignments (including `SLACK_TOKEN=...`).
+- All findings emitted by `SEC007` and `SEC008` are `MEDIUM` severity.
+
+Evidence (10 synthetic variants with random alphanumeric values):
+
+| Variant | File | Caulk | Gitleaks `8.21.2` | `detect-secrets` `1.5.0` |
+| :--- | :--- | :--- | :--- | :--- |
+| `SLACK_TOKEN = "<24 chars>"` | `src/cfg.py` | — | `generic-api-key` | — |
+| `SLACK_TOKEN = "<20 chars>"` | `src/cfg.py` | — | `generic-api-key` | — |
+| `SLACK_TOKEN = "<32 chars>"` | `src/cfg.py` | — | `generic-api-key` | `Base64 High Entropy String` |
+| `SLACK_TOKEN = "<40 chars>"` | `src/cfg.py` | — | `generic-api-key` | `Base64 High Entropy String` |
+| `API_KEY = "<20 chars>"` | `src/cfg.py` | `SEC007` (`MEDIUM`) | `generic-api-key` | `Secret Keyword` |
+| `SECRET = "<32 chars>"` | `src/cfg.py` | — | `generic-api-key` | `Base64 High Entropy String`, `Secret Keyword` |
+| `AUTH_TOKEN = "<40 chars>"` | `src/cfg.py` | `SEC007` (`MEDIUM`) | `generic-api-key` | `Base64 High Entropy String` |
+| `SLACK_TOKEN=<32 chars>` (unquoted) | `.env` | `SEC008` (`MEDIUM`) | `generic-api-key` | `Base64 High Entropy String` |
+| `API_KEY: <32 chars>` (unquoted) | `config.yaml` | `SEC007` (`MEDIUM`) | `generic-api-key` | `Base64 High Entropy String`, `Secret Keyword` |
+| `AUTH_TOKEN: "<32 chars>"` | `config.yaml` | `SEC007` (`MEDIUM`) | `generic-api-key` | `Base64 High Entropy String` |
+
 ### B. Security Configuration (`CONFIGURATION`)
 
 | Rule ID | Title | Severity | Confidence | Target Files | Description |
