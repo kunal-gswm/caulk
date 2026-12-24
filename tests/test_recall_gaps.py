@@ -23,7 +23,7 @@ def test_sec005_detects_slack_api_tokens(tmp_path: pathlib.Path) -> None:
         findings = _scan_text(sub, "src/notify.py", f'SLACK_TOKEN = "{token}"\n')
         sec5 = [f for f in findings if f.rule_id == "SEC005"]
         assert len(sec5) == 1, f"Expected SEC005 for {prefix}"
-        assert sec5[0].severity == Severity.HIGH
+        assert sec5[0].severity == Severity.CRITICAL
         assert token not in sec5[0].evidence
 
     xapp_tok = "-".join(
@@ -32,7 +32,7 @@ def test_sec005_detects_slack_api_tokens(tmp_path: pathlib.Path) -> None:
     xapp_findings = _scan_text(tmp_path / "xapp", "src/app.py", f'APP_TOKEN = "{xapp_tok}"\n')
     sec5_xapp = [f for f in xapp_findings if f.rule_id == "SEC005"]
     assert len(sec5_xapp) == 1
-    assert sec5_xapp[0].severity == Severity.HIGH
+    assert sec5_xapp[0].severity == Severity.CRITICAL
     assert xapp_tok not in sec5_xapp[0].evidence
 
 

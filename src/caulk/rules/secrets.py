@@ -454,6 +454,7 @@ class SlackWebhookRule(Rule):
                             file_path=file.rel_path,
                             line_number=line_num,
                             evidence=f"{prefix}-[REDACTED_SLACK_TOKEN]",
+                            severity=Severity.CRITICAL,
                             column=match.start(1),
                             content=full_token,
                         )

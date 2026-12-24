@@ -38,7 +38,8 @@ def test_each_synthetic_slack_shape_yields_one_sec005_finding(tmp_path: Path) ->
         sec_findings = [f for f in result.findings if f.rule_id in {"SEC005", "SEC009"}]
         assert len(sec_findings) == 1, f"{name} produced {sec_findings}"
         assert sec_findings[0].rule_id == "SEC005"
-        assert sec_findings[0].severity == Severity.HIGH
+        expected_sev = Severity.HIGH if name == "webhook" else Severity.CRITICAL
+        assert sec_findings[0].severity == expected_sev
         assert sec_findings[0].confidence == Confidence.HIGH
 
 
