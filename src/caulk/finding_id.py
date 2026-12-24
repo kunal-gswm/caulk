@@ -18,6 +18,10 @@ _MAX_SOURCE_BYTES = 5 * 1024 * 1024
 _ASSIGN_LINE_RE = re.compile(
     r"""^\s*(?:export\s+)?(?:const|let|var|readonly|private|public)?\s*["']?([A-Za-z_][A-Za-z0-9_.-]*)["']?\s*[:=]"""
 )
+_YAML_KEY_RE = re.compile(r"""^(\s*)(?:-\s+)?["']?([A-Za-z0-9_.-]+)["']?\s*:(?:\s|$)""")
+_JSON_KEY_RE = re.compile(r"""^\s*"([^"\\]+)"\s*:""")
+_TOML_TABLE_RE = re.compile(r"""^\s*\[{1,2}\s*([^\[\]]+?)\s*\]{1,2}\s*(?:#.*)?$""")
+_TOML_KV_RE = re.compile(r"""^\s*["']?([A-Za-z0-9_.-]+)["']?\s*=""")
 _DOCKER_INST_RE = re.compile(r"^\s*([A-Z]{2,16})\b")
 _SCHEME_RE = re.compile(r"([a-z][a-z0-9+.-]*)://", re.IGNORECASE)
 
@@ -230,6 +234,133 @@ def _token_prefix_class(finding: Finding) -> str:
     return ""
 
 
+def _extract_yaml_key_path(lines: list[str], target_line: int) -> str:
+    """Build full hierarchical YAML key path at target_line without list indices."""
+    stack: list[tuple[int, str]] = []
+    current_path = ""
+    for idx, raw in enumerate(lines, start=1):
+        stripped = raw.lstrip()
+        if not stripped or stripped.startswith("#") or stripped in ("---", "..."):
+            if idx == target_line:
+                return current_path
+            continue
+        indent = len(raw) - len(stripped)
+        is_list_item = stripped.startswith("- ") or stripped == "-"
+        effective_indent = indent + 2 if is_list_item else indent
+
+        m = _YAML_KEY_RE.match(raw)
+        if m:
+            key = m.group(2)
+            while stack and stack[-1][0] >= effective_indent:
+                stack.pop()
+            stack.append((effective_indent, key))
+            current_path = ".".join(k for _, k in stack)
+        else:
+            # Bare scalar/list element: keep enclosing key path only
+            while stack and stack[-1][0] >= effective_indent:
+                stack.pop()
+            current_path = ".".join(k for _, k in stack)
+
+        if idx == target_line:
+            return current_path
+    return current_path
+
+
+def _extract_json_key_path(lines: list[str], target_line: int) -> str:
+    """Build full hierarchical JSON key path at target_line without list indices."""
+    # Track container stack: ("obj", key_pushed_or_none) or ("arr", key_pushed_or_none)
+    containers: list[tuple[str, str | None]] = []
+    pending_key: str | None = None
+
+    for idx, raw in enumerate(lines, start=1):
+        m = _JSON_KEY_RE.match(raw)
+        line_key = m.group(1) if m else None
+        if line_key is not None:
+            pending_key = line_key
+
+        active_keys = [k for _, k in containers if k is not None]
+        if line_key is not None:
+            line_path = ".".join([*active_keys, line_key])
+        else:
+            line_path = ".".join(active_keys)
+
+        if idx == target_line:
+            return line_path
+
+        in_str = False
+        esc = False
+        for ch in raw:
+            if esc:
+                esc = False
+                continue
+            if ch == "\\" and in_str:
+                esc = True
+                continue
+            if ch == '"':
+                in_str = not in_str
+                continue
+            if in_str:
+                continue
+            if ch == "{":
+                containers.append(("obj", pending_key))
+                pending_key = None
+            elif ch == "[":
+                containers.append(("arr", pending_key))
+                pending_key = None
+            elif ch in ("}", "]") and containers:
+                containers.pop()
+        if (
+            line_key is not None
+            and pending_key is not None
+            and not raw.rstrip().endswith((":", "{", "["))
+        ):
+            pending_key = None
+    return ""
+
+
+def _extract_toml_key_path(lines: list[str], target_line: int) -> str:
+    """Build full hierarchical TOML key path at target_line without array-of-table indices."""
+    section = ""
+    for idx, raw in enumerate(lines, start=1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            if idx == target_line:
+                return section
+            continue
+        tm = _TOML_TABLE_RE.match(raw)
+        if tm:
+            section = ".".join(part.strip().strip("\"'") for part in tm.group(1).split("."))
+            if idx == target_line:
+                return section
+            continue
+        km = _TOML_KV_RE.match(raw)
+        if km:
+            key = km.group(1)
+            path = f"{section}.{key}" if section else key
+            if idx == target_line:
+                return path
+        elif idx == target_line:
+            return section
+    return section
+
+
+def _extract_structured_key_path(
+    norm_path: str,
+    line_number: int | None,
+    lines: list[str] | None,
+) -> str:
+    if lines is None or line_number is None or not (1 <= line_number <= len(lines)):
+        return ""
+    lower = norm_path.lower()
+    if lower.endswith((".yml", ".yaml")):
+        return _extract_yaml_key_path(lines, line_number)
+    if lower.endswith((".json", ".jsonc")):
+        return _extract_json_key_path(lines, line_number)
+    if lower.endswith(".toml"):
+        return _extract_toml_key_path(lines, line_number)
+    return ""
+
+
 def _extract_var_or_key(
     norm_path: str,
     line_number: int | None,
@@ -264,6 +395,9 @@ def _extract_anchor(
     if cat == FindingCategory.SECRET:
         if py_index is not None:
             return _enclosing_py_anchor(py_index, ln)
+        key_path = _extract_structured_key_path(norm_path, ln, lines)
+        if key_path:
+            return key_path
         if var_name:
             return var_name
         return "<file>"

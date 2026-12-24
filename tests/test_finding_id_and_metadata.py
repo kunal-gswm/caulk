@@ -434,3 +434,107 @@ def test_existing_output_formats_unchanged_no_finding_id(tmp_path: Path) -> None
         app, ["scan", str(tmp_path), "--offline", "--severity-threshold", "CRITICAL"]
     )
     assert res_three.exit_code == 3
+
+
+def test_hierarchical_key_path_anchor_yaml_json_toml(tmp_path: Path) -> None:
+    # YAML: same leaf key under two parent sections must get distinct finding_ids
+    yaml_file = tmp_path / "config.yml"
+    yaml_file.write_text(
+        "services:\n"
+        "  alpha:\n"
+        '    api_key: "aK9mPx2qR7vL4nW8zT3yB6"\n'
+        "  beta:\n"
+        '    api_key: "xN4pQw8rM2vK7jL5tY9cZ1"\n',
+        encoding="utf-8",
+    )
+    # JSON: same leaf key under two parent objects
+    json_file = tmp_path / "settings.json"
+    json_file.write_text(
+        "{\n"
+        '  "primary": {\n'
+        '    "password": "mQ8zK2pL9xR4vN7tY3wB5"\n'
+        "  },\n"
+        '  "secondary": {\n'
+        '    "password": "jP5vT9nL3kW7xR2qM8yC4"\n'
+        "  }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    # TOML: same leaf key under two [tables]
+    toml_file = tmp_path / "app.toml"
+    toml_file.write_text(
+        "[auth]\n"
+        'secret_key = "rT7yN2pK9vM4xQ8wL3jB6"\n\n'
+        "[payments]\n"
+        'secret_key = "bV4nM8kQ2pL7xR9tY3wC5"\n',
+        encoding="utf-8",
+    )
+
+    ids = _scan_ids(tmp_path)
+    yaml_ids = [
+        fid for (rid, fp, _), fid in ids.items() if rid == "SEC007" and fp.endswith("config.yml")
+    ]
+    json_ids = [
+        fid for (rid, fp, _), fid in ids.items() if rid == "SEC007" and fp.endswith("settings.json")
+    ]
+    toml_ids = [
+        fid for (rid, fp, _), fid in ids.items() if rid == "SEC007" and fp.endswith("app.toml")
+    ]
+    assert len(yaml_ids) == 2 and len(set(yaml_ids)) == 2
+    assert len(json_ids) == 2 and len(set(json_ids)) == 2
+    assert len(toml_ids) == 2 and len(set(toml_ids)) == 2
+
+    # Verify they don't collapse even when values are in the same length bucket:
+    # if leaf-only anchor were used, both would have identical base tuples and differ ONLY by occurrence_index,
+    # so removing the first one would shift the second one's ID!
+    b_yaml_before = ids[("SEC007", "config.yml", 5)]
+    b_json_before = ids[("SEC007", "settings.json", 6)]
+    b_toml_before = ids[("SEC007", "app.toml", 5)]
+
+    yaml_file.write_text(
+        'services:\n  beta:\n    api_key: "xN4pQw8rM2vK7jL5tY9cZ1"\n',
+        encoding="utf-8",
+    )
+    json_file.write_text(
+        '{\n  "secondary": {\n    "password": "jP5vT9nL3kW7xR2qM8yC4"\n  }\n}\n',
+        encoding="utf-8",
+    )
+    toml_file.write_text(
+        '[payments]\nsecret_key = "bV4nM8kQ2pL7xR9tY3wC5"\n',
+        encoding="utf-8",
+    )
+
+    ids_after = _scan_ids(tmp_path)
+    assert ids_after[("SEC007", "config.yml", 3)] == b_yaml_before
+    assert ids_after[("SEC007", "settings.json", 3)] == b_json_before
+    assert ids_after[("SEC007", "app.toml", 2)] == b_toml_before
+
+
+def test_list_insertion_does_not_shift_unrelated_or_index_anchors(tmp_path: Path) -> None:
+    yaml_file = tmp_path / "pipeline.yml"
+    yaml_file.write_text(
+        "endpoints:\n"
+        "  - name: first\n"
+        '    api_key: "kQ9mPx2qR7vL4nW8zT3yB6"\n'
+        "other:\n"
+        '  db_password: "pN4vQw8rM2vK7jL5tY9cZ1"\n',
+        encoding="utf-8",
+    )
+    before = _scan_ids(tmp_path)
+    list_item_id_before = before[("SEC007", "pipeline.yml", 3)]
+    other_id_before = before[("SEC007", "pipeline.yml", 5)]
+
+    # Insert a new non-secret list item before the existing one
+    yaml_file.write_text(
+        "endpoints:\n"
+        "  - name: inserted\n"
+        "    enabled: true\n"
+        "  - name: first\n"
+        '    api_key: "kQ9mPx2qR7vL4nW8zT3yB6"\n'
+        "other:\n"
+        '  db_password: "pN4vQw8rM2vK7jL5tY9cZ1"\n',
+        encoding="utf-8",
+    )
+    after = _scan_ids(tmp_path)
+    assert after[("SEC007", "pipeline.yml", 5)] == list_item_id_before
+    assert after[("SEC007", "pipeline.yml", 7)] == other_id_before
