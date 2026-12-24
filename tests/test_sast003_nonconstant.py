@@ -87,3 +87,91 @@ def helper(expr: str):
     assert len(sast003) == 1
     assert sast003[0].severity == Severity.LOW
     assert sast003[0].confidence == Confidence.LOW
+
+
+def test_sast003_module_rebound_compile_eval_exec_ignored(tmp_path: Path) -> None:
+    def_compile = """
+def compile(pattern, flags=0):
+    return pattern
+
+def run(expr: str):
+    return compile(expr)
+"""
+    re_compile = """
+from re import compile
+
+def match(pat: str):
+    return compile(pat)
+"""
+    assign_eval_class_exec = """
+eval = lambda x: x
+
+class exec:
+    def __init__(self, v):
+        self.v = v
+
+def run(x: str):
+    return eval(x), exec(x)
+"""
+    builtin_compile = """
+def run(expr: str):
+    return compile(expr, "<string>", "eval")
+"""
+    assert _scan_code_rule(tmp_path, "src/rebound_def.py", def_compile) == []
+    assert _scan_code_rule(tmp_path, "src/rebound_re.py", re_compile) == []
+    assert _scan_code_rule(tmp_path, "src/rebound_assign_cls.py", assign_eval_class_exec) == []
+
+    findings = _scan_code_rule(tmp_path, "src/builtin_compile.py", builtin_compile)
+    assert len(findings) == 1
+    assert findings[0].rule_id == "SAST003"
+    assert findings[0].severity == Severity.MEDIUM
+
+
+def test_sast003_nested_exec_compile_emits_single_finding(tmp_path: Path) -> None:
+    code = """
+from flask import request
+
+def load_cfg(source: str, path: str):
+    ns = {}
+    exec(compile(source, path, "exec"), ns)
+    return ns
+
+def run_req():
+    return eval(compile(request.args.get("x", ""), "<string>", "eval"))
+"""
+    findings = _scan_code_rule(tmp_path, "src/loader.py", code)
+    assert len(findings) == 2
+    assert [(f.line_number, f.severity) for f in findings] == [
+        (6, Severity.MEDIUM),
+        (10, Severity.CRITICAL),
+    ]
+
+
+def test_sast003_lib_and_libs_downgrade_advisory_only_keep_tainted_critical(
+    tmp_path: Path,
+) -> None:
+    nontainted = """
+def run(expr: str):
+    return eval(expr)
+"""
+    tainted = """
+from flask import request
+
+def ep():
+    return eval(request.args.get("x", ""))
+"""
+    (tmp_path / "lib" / "pkg").mkdir(parents=True)
+    (tmp_path / "libs" / "pkg").mkdir(parents=True)
+    (tmp_path / "lib" / "pkg" / "adv.py").write_text(nontainted, encoding="utf-8")
+    (tmp_path / "libs" / "pkg" / "adv2.py").write_text(nontainted, encoding="utf-8")
+    (tmp_path / "lib" / "pkg" / "tainted.py").write_text(tainted, encoding="utf-8")
+
+    result = CaulkScanner(check_vulns=False).scan(tmp_path)
+    by_path = {f.file_path.replace("\\", "/"): f for f in result.findings if f.rule_id == "SAST003"}
+    assert len(by_path) == 3
+    assert by_path["lib/pkg/adv.py"].severity == Severity.LOW
+    assert by_path["lib/pkg/adv.py"].confidence == Confidence.LOW
+    assert by_path["libs/pkg/adv2.py"].severity == Severity.LOW
+    assert by_path["libs/pkg/adv2.py"].confidence == Confidence.LOW
+    assert by_path["lib/pkg/tainted.py"].severity == Severity.CRITICAL
+    assert by_path["lib/pkg/tainted.py"].confidence == Confidence.HIGH

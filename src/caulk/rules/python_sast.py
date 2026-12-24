@@ -761,6 +761,8 @@ class PythonASTSecurityAnalyzer:
         self._seen_sql_calls: set[tuple[int, int]] = set()
         self._seen_shell_calls: set[tuple[int, int]] = set()
         self._seen_code_calls: set[tuple[int, int]] = set()
+        self._suppressed_nested_code_calls: set[int] = set()
+        self._module_rebound_builtins: set[str] = set()
         self._seen_deser_calls: set[tuple[int, int]] = set()
         self._sql_finding_by_key: dict[tuple[int, int], Finding] = {}
         self._shell_finding_by_key: dict[tuple[int, int], Finding] = {}
@@ -801,6 +803,50 @@ class PythonASTSecurityAnalyzer:
                 self._class_names.add(stmt.name)
                 self._local_class_bases[stmt.name] = list(stmt.bases)
                 self._collect_func_defs(stmt.body, class_name=stmt.name)
+
+    def _collect_module_rebindings(self, stmts: list[ast.stmt]) -> None:
+        """Record names rebound at module scope so shadowed builtins are not treated as builtins."""
+        for stmt in stmts:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                self._module_rebound_builtins.add(stmt.name)
+                continue
+            if isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    self._module_rebound_builtins.add(alias.asname or alias.name.split(".")[0])
+                continue
+            if isinstance(stmt, ast.ImportFrom):
+                for alias in stmt.names:
+                    if alias.name != "*":
+                        self._module_rebound_builtins.add(alias.asname or alias.name)
+                continue
+            if isinstance(stmt, ast.Assign):
+                for target in stmt.targets:
+                    self._record_target_names(target)
+                continue
+            if isinstance(stmt, ast.AnnAssign):
+                if stmt.value is not None:
+                    self._record_target_names(stmt.target)
+                continue
+            if isinstance(stmt, ast.AugAssign):
+                self._record_target_names(stmt.target)
+                continue
+            for child in ast.iter_child_nodes(stmt):
+                if isinstance(child, ast.stmt):
+                    self._collect_module_rebindings([child])
+                elif hasattr(child, "body") and isinstance(child.body, list):
+                    body_stmts = [s for s in child.body if isinstance(s, ast.stmt)]
+                    if body_stmts:
+                        self._collect_module_rebindings(body_stmts)
+
+    def _record_target_names(self, target: ast.expr) -> None:
+        """Add bare Name identifiers bound by an assignment target."""
+        if isinstance(target, ast.Name):
+            self._module_rebound_builtins.add(target.id)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            for elt in target.elts:
+                self._record_target_names(elt)
+        elif isinstance(target, ast.Starred):
+            self._record_target_names(target.value)
 
     def _analyze_function(
         self,
@@ -858,6 +904,7 @@ class PythonASTSecurityAnalyzer:
         try:
             if isinstance(tree, ast.Module):
                 self._collect_func_defs(tree.body)
+                self._collect_module_rebindings(tree.body)
                 self._analyze_statements(
                     tree.body,
                     tainted_vars=set(),
@@ -1884,6 +1931,9 @@ class PythonASTSecurityAnalyzer:
         argv_names: set[str],
     ) -> None:
         """Evaluate if call passes tainted or non-constant input to eval(), exec(), or compile()."""
+        if id(call) in self._suppressed_nested_code_calls:
+            return
+
         target_mod: str | None = None
         target_func: str | None = None
 
@@ -1891,6 +1941,8 @@ class PythonASTSecurityAnalyzer:
             fname = call.func.id
             if fname in function_aliases:
                 target_mod, target_func = function_aliases[fname]
+            elif fname in self._module_rebound_builtins:
+                return
             else:
                 target_func = fname
         elif isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name):
@@ -1911,12 +1963,45 @@ class PythonASTSecurityAnalyzer:
         if code_arg is None:
             return
 
+        taint_target = code_arg
+        if isinstance(code_arg, ast.Call):
+            inner_mod: str | None = None
+            inner_func: str | None = None
+            if isinstance(code_arg.func, ast.Name):
+                if code_arg.func.id in function_aliases:
+                    inner_mod, inner_func = function_aliases[code_arg.func.id]
+                elif code_arg.func.id not in self._module_rebound_builtins:
+                    inner_func = code_arg.func.id
+            elif isinstance(code_arg.func, ast.Attribute) and isinstance(
+                code_arg.func.value, ast.Name
+            ):
+                inner_mod = module_aliases.get(code_arg.func.value.id, code_arg.func.value.id)
+                inner_func = code_arg.func.attr
+            if inner_func in ("compile", "eval", "exec") and inner_mod in (None, "", "builtins"):
+                inner_arg = code_arg.args[0] if code_arg.args else None
+                if inner_arg is None:
+                    for kw in code_arg.keywords:
+                        if kw.arg == "source":
+                            inner_arg = kw.value
+                            break
+                if inner_arg is not None:
+                    taint_target = inner_arg
+
         is_tainted = is_expr_tainted(
             code_arg, tainted_vars, request_names, argv_names, module_aliases
+        ) or (
+            taint_target is not code_arg
+            and is_expr_tainted(
+                taint_target, tainted_vars, request_names, argv_names, module_aliases
+            )
         )
         is_const = isinstance(code_arg, ast.Constant)
         if not is_tainted and is_const:
             return
+
+        for sub in ast.walk(code_arg):
+            if isinstance(sub, ast.Call) and sub is not call:
+                self._suppressed_nested_code_calls.add(id(sub))
 
         col_offset = getattr(call, "col_offset", 0)
         call_key = (call.lineno, col_offset)
