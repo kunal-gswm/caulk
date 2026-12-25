@@ -19,7 +19,7 @@ jobs:
           fetch-depth: 0
 
       - name: Run Caulk Security Checker
-        uses: kunal-gswm/caulk@v0.8.1
+        uses: kunal-gswm/caulk@v0.9.0
         with:
           path: .
           severity-threshold: HIGH

@@ -37,6 +37,7 @@ from caulk.reporting.agent import (
     AGENT_SCHEMA_VERSION,
     SUPPORTED_AGENT_SCHEMA_VERSIONS,
     generate_agent_report,
+    get_agent_schema_json,
     write_agent_report,
 )
 from caulk.reporting.json_report import generate_json_report, write_json_report
@@ -735,6 +736,30 @@ def explain_command(
         console.print("\n[bold]References:[/bold]")
         for ref in references:
             console.print(f"  - {ref}")
+
+
+@app.command(name="schema")
+def schema_command(
+    schema_version: Annotated[
+        str,
+        typer.Option(
+            "--schema-version",
+            help=f"Agent output JSON Schema version (supported: {', '.join(SUPPORTED_AGENT_SCHEMA_VERSIONS)}).",
+        ),
+    ] = AGENT_SCHEMA_VERSION,
+) -> None:
+    """Print the packaged JSON Schema for --format agent output."""
+    if schema_version not in SUPPORTED_AGENT_SCHEMA_VERSIONS:
+        err_console.print(
+            f"[bold red]Error:[/bold red] Unsupported --schema-version '{schema_version}'. "
+            f"Supported: {', '.join(SUPPORTED_AGENT_SCHEMA_VERSIONS)}."
+        )
+        raise typer.Exit(code=EXIT_USAGE_ERROR)
+    text = get_agent_schema_json(schema_version)
+    if not text.endswith("\n"):
+        text += "\n"
+    sys.stdout.write(text)
+    sys.stdout.flush()
 
 
 @app.command(name="init")

@@ -2,7 +2,7 @@
 
 **Deterministic, local-first security checker for source code, Git history, web endpoints, and server logs.**
 
-**Current release:** `v0.8.1` · [Repository](https://github.com/kunal-gswm/caulk) · [Releases](https://github.com/kunal-gswm/caulk/releases) · [PyPI](https://pypi.org/project/caulk-security/) · [Changelog](CHANGELOG.md)
+**Current release:** `v0.9.0` · [Repository](https://github.com/kunal-gswm/caulk) · [Releases](https://github.com/kunal-gswm/caulk/releases) · [PyPI](https://pypi.org/project/caulk-security/) · [Changelog](CHANGELOG.md)
 
 [![CI](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml/badge.svg)](https://github.com/kunal-gswm/caulk/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/caulk-security.svg)](https://pypi.org/project/caulk-security/)
@@ -43,7 +43,7 @@ Caulk combines six focused inspection capabilities in a single CLI (`caulk-secur
 | **Git History Scanner** | `caulk-security history scan <PATH>` | `SEC001`–`SEC009` | Commit attribution, deleted/replaced secret recovery, blob caching, shallow-clone fail-closed guard |
 | **Web Security Inspector** | `caulk-security web scan <URL>` | `WEB001`–`WEB022` | HTTPS/TLS cert & protocol checks, redirect chains, 7 security headers, cookies, mixed content, CORS, exposed files, `security.txt`, `robots.txt`, `.js.map` |
 | **Offline Log Analyzer** | `caulk-security logs analyze <FILE>` | `LOG001`–`LOG007` | Nginx & Apache access/error log parsing, traversal/SQLi probe indicators, unusual methods, scanner UAs, 4xx/5xx & auth-failure spikes |
-| **Reporting & CI** | `--format text\|json\|sarif` | — | Rich terminal cards, deterministic JSON, SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.8.1`), pre-commit hook |
+| **Reporting & CI** | `--format text\|json\|sarif\|agent` | — | Rich terminal cards, deterministic JSON, agent JSON (`--format agent`), SARIF 2.1.0, GitHub Composite Action (`kunal-gswm/caulk@v0.9.0`), pre-commit hook |
 
 *\* `DEP003` is emitted only when `--check-vulns` (or `enable_advisories = true`) is explicitly enabled.*
 
@@ -155,14 +155,14 @@ Add Caulk to `.pre-commit-config.yaml` (hook defined in [.pre-commit-hooks.yaml]
 ```yaml
 repos:
   - repo: https://github.com/kunal-gswm/caulk
-    rev: v0.8.1
+    rev: v0.9.0
     hooks:
       - id: caulk-scan
 ```
 
 ### Agent Integration (`--format agent` & `AGENTS.md` Snippet)
 
-For AI coding agents, use `--format agent` (schema `1.0`), `caulk-security explain <RULE_ID>`, and scoped scans (`--staged`, `--since <base>`, `--files`). Full instructions and output-completeness rules are in [docs/agent-guide.md](docs/agent-guide.md) (with 35-repo payload and latency benchmarks in [eval/agent_performance.md](eval/agent_performance.md)).
+For AI coding agents (requires `caulk-security >= 0.9.0`), use `--format agent` (schema `1.0`), `caulk-security explain <RULE_ID>`, `caulk-security schema`, and scoped scans (`--staged`, `--since <base>`, `--files`). Full instructions and output-completeness rules are in [docs/agent-guide.md](docs/agent-guide.md) (with 35-repo payload and latency benchmarks in [eval/agent_performance.md](eval/agent_performance.md)).
 
 Paste this snippet into your repository's `AGENTS.md`:
 
@@ -229,7 +229,7 @@ caulk-security scan . --baseline path/to/baseline.json
 
 ## 8. GitHub Action
 
-> **Version Notice:** Use `v0.8.1` or later. Earlier releases (`v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.5.0`) lack the PR trust-model fixes (PR-head `.caulk.toml` bypass prevention, base-branch config handling, and `--no-ext-diff` PR-suppression checks landed in `v0.6.0`; base-branch `.caulk-baseline.json` handling landed in `v0.7.0` — see [CHANGELOG.md](CHANGELOG.md)).
+> **Version Notice:** Use `v0.9.0` or later. Earlier releases (`v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.5.0`) lack the PR trust-model fixes (PR-head `.caulk.toml` bypass prevention, base-branch config handling, and `--no-ext-diff` PR-suppression checks landed in `v0.6.0`; base-branch `.caulk-baseline.json` handling landed in `v0.7.0` — see [CHANGELOG.md](CHANGELOG.md)).
 
 The first run on an existing repository will probably be red. Adopt Caulk in four steps:
 1. Run `caulk-security scan .` locally (or in CI) and review the initial `HIGH`/`CRITICAL` findings once.
@@ -260,8 +260,8 @@ jobs:
           fetch-depth: 0
 
       - name: Run Caulk Security Checker
-        # Recommended for security-sensitive repos (pin to release commit SHA); readable alternative: kunal-gswm/caulk@v0.8.1
-        uses: kunal-gswm/caulk@v0.8.1
+        # Recommended for security-sensitive repos (pin to release commit SHA); readable alternative: kunal-gswm/caulk@v0.9.0
+        uses: kunal-gswm/caulk@v0.9.0
         with:
           path: .
           severity-threshold: HIGH

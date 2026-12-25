@@ -300,7 +300,7 @@ class SafeHttpClient:
         allow_private_targets: bool = False,
         resolver: ResolverFn | None = None,
         ssl_context: ssl.SSLContext | None = None,
-        user_agent: str = "Caulk-Web-Inspector/0.8.1 (+https://github.com/kunal-gswm/caulk)",
+        user_agent: str = "Caulk-Web-Inspector/0.9.0 (+https://github.com/kunal-gswm/caulk)",
     ) -> None:
         self.timeout = max(0.5, timeout)
         self.max_requests = max(1, max_requests)
