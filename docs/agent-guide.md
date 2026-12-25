@@ -1,13 +1,13 @@
 # Caulk Agent Guide (`caulk-security`)
 
-This guide is for AI coding agents and automation tools using **Caulk** (`caulk-security`) to audit repositories, triage findings, and verify fixes safely.
+This guide is for AI coding agents and automation tools using **Caulk** (`caulk-security`) to audit repositories, triage findings, and verify fixes safely. **Requires `caulk-security >= 0.9.0`.**
 
 ---
 
 ## 1. Install and Run
 
 ```bash
-pip install caulk-security
+pip install "caulk-security>=0.9.0"
 ```
 
 Run Caulk in **agent mode** (`--format agent`, schema `1.0`) for one of three workflows. Pass `--severity-threshold medium` for audits because `SEC004`, `SEC006`, `SEC007`, and `SEC008` (database URLs, generic API keys, passwords, tracked `.env` files) are capped at `MEDIUM` while the default gate is `HIGH`:
@@ -25,6 +25,8 @@ Run Caulk in **agent mode** (`--format agent`, schema `1.0`) for one of three wo
    caulk-security scan . --since main --format agent --severity-threshold medium
    ```
 
+Across the **35 holdout repositories**, **13 of 35** exit `1` at the default `--severity-threshold high` gate versus **30 of 35** at `--severity-threshold medium`.
+
 ### Exit Codes and Required Agent Action
 
 | Exit Code | Meaning | What You Must Do |
@@ -36,9 +38,9 @@ Run Caulk in **agent mode** (`--format agent`, schema `1.0`) for one of three wo
 
 #### Verified Exit-Code Examples (Throwaway Fixture Repo)
 
-- **`MEDIUM`-only finding (`SEC007` in `config.py`), default gate (`HIGH`):** exits **`0`** with `counts.medium == 1` and `summary: "1 findings in scope (1 MEDIUM); whole repo was not inspected."`.
+- **`MEDIUM`-only finding (`SEC007` in `config.py`), default gate (`HIGH`):** exits **`0`** with `counts.medium == 1` and `summary: "1 finding in scope (1 MEDIUM); whole repo was not inspected."`.
 - **Same `MEDIUM`-only repo with `--severity-threshold medium`:** exits **`1`** with `counts.medium == 1`.
-- **`HIGH` finding (`SAST004` `yaml.load(raw)` in `app.py`), default gate:** exits **`1`** with `counts.high == 1` and `summary: "1 findings in scope (1 HIGH); whole repo was not inspected."`.
+- **`HIGH` finding (`SAST004` `yaml.load(raw)` in `app.py`), default gate:** exits **`1`** with `counts.high == 1` and `summary: "1 finding in scope (1 HIGH); whole repo was not inspected."`.
 - **Unmatched `--files does_not_exist.py`:** exits **`2`** (`Scope Error: Scoped file not found: does_not_exist.py`).
 - **Shallow clone (`--depth 1`) with `--since origin/base`:** exits **`3`** (`Shallow Repository Error: Cannot compute merge-base for --since 'origin/base' in shallow clone.`).
 
@@ -46,7 +48,7 @@ Run Caulk in **agent mode** (`--format agent`, schema `1.0`) for one of three wo
 
 ## 2. Reading `--format agent` Output
 
-Every `--format agent` payload is a single JSON object validated against `schemas/agent-output-1.0.schema.json`:
+Every `--format agent` payload is a single JSON object validated against the packaged JSON Schema (`schemas/agent-output-1.0.schema.json`, reachable without a repo checkout via `caulk-security schema` or `importlib.resources.files("caulk").joinpath("schemas/agent-output-1.0.schema.json")`):
 
 - **Top-level metadata & notice:**
   - `schema_version`: `"1.0"`
@@ -94,6 +96,7 @@ Every `--format agent` payload is a single JSON object validated against `schema
   caulk-security explain <RULE_ID>
   ```
   for full remediation details.
+  - **Note on `rules` vs `explain`:** `caulk-security rules --format json` lists only the **22 offline code-scan rules** (`CFG001`–`CFG004`, `DEP001`–`DEP002`, `NPM001`–`NPM003`, `SAST001`–`SAST004`, `SEC001`–`SEC009`). It does **not** list `DEP003` (opt-in `--check-vulns`), `WEB001`–`WEB022` (`caulk-security web scan`), or `LOG001`–`LOG007` (`caulk-security logs analyze`); use `caulk-security explain <RULE_ID>` for any of the **52** rule IDs across all families.
 - **Typical false-alarm sources (from evaluation):**
   - Test fixtures, sample configs, mock tokens, and documentation examples (many are already calibrated to `LOW` or `MEDIUM`, but `SAST004` `yaml.load` or `CFG001`/`CFG002` in non-standard paths can still surface at `HIGH`).
   - Never dismiss a finding solely because it looks inconvenient; verify whether the value or sink is reachable in production code or represents a real credential.

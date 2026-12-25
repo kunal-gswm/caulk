@@ -1,6 +1,6 @@
 """Caulk: Deterministic, open-source security checker for modern application repositories."""
 
-__version__ = "0.8.1"
+__version__ = "0.9.0"
 __author__ = "Caulk Contributors"
 
 from caulk.models import Confidence, Finding, FindingCategory, FindingStatus, Severity

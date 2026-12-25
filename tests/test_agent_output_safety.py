@@ -32,7 +32,7 @@ _CONTROL_OR_ESCAPE_RE = re.compile(
 )
 
 _SUMMARY_RE = re.compile(
-    r"^\d+ findings in scope(?: \([^)]+\))?(?: \(no files were in scope; 0 files inspected\))?; "
+    r"^\d+ findings? in scope(?: \([^)]+\))?(?: \(no files were in scope; 0 files inspected\))?; "
     r"(?:only the requested scope was (?:targeted; scope was not fully inspected; |inspected; )whole repository was not inspected\.|"
     r"scope was not fully inspected\.|whole repo inspected\.|whole repo was not inspected\.)$"
 )

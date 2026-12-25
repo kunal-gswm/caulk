@@ -260,7 +260,7 @@ def test_universal_redaction_and_untrusted_isolation(tmp_path: Path) -> None:
         remediation="Parameterize",
     )
     synthetic = ScanResult(
-        caulk_version="0.8.1",
+        caulk_version="0.9.0",
         target_path=str(tmp_path),
         findings=[dirty],
         summary=ScanSummary(
@@ -309,7 +309,7 @@ def test_agent_worst_case_5000_findings_linear(tmp_path: Path) -> None:
         for i in range(5000)
     ]
     res1 = ScanResult(
-        caulk_version="0.8.1",
+        caulk_version="0.9.0",
         target_path=str(tmp_path),
         findings=findings_one,
         summary=ScanSummary(files_scanned=1, total_findings=5000),
@@ -345,7 +345,7 @@ def test_agent_worst_case_5000_findings_linear(tmp_path: Path) -> None:
                 )
             )
     res2 = ScanResult(
-        caulk_version="0.8.1",
+        caulk_version="0.9.0",
         target_path=str(tmp_path),
         findings=findings_500,
         summary=ScanSummary(files_scanned=500, total_findings=5000),
@@ -460,7 +460,7 @@ def test_agent_redaction_zero_trailing_chars_across_secret_rules(tmp_path: Path)
         ),
     ]
     res = ScanResult(
-        caulk_version="0.8.1",
+        caulk_version="0.9.0",
         target_path=str(tmp_path),
         findings=findings,
         summary=ScanSummary(files_scanned=7, total_findings=7),
@@ -590,7 +590,7 @@ def test_agent_worst_case_5000_python_findings_linear(tmp_path: Path) -> None:
         for i in range(5000)
     ]
     res_one = ScanResult(
-        caulk_version="0.8.1",
+        caulk_version="0.9.0",
         target_path=str(tmp_path),
         findings=findings_one,
         summary=ScanSummary(files_scanned=1, total_findings=5000),
@@ -628,7 +628,7 @@ def test_agent_worst_case_5000_python_findings_linear(tmp_path: Path) -> None:
                 )
             )
     res_many = ScanResult(
-        caulk_version="0.8.1",
+        caulk_version="0.9.0",
         target_path=str(tmp_path),
         findings=findings_many,
         summary=ScanSummary(files_scanned=500, total_findings=5000),
@@ -681,7 +681,7 @@ def test_agent_scan_wide_cross_file_redaction(tmp_path: Path) -> None:
         ),
     ]
     res = ScanResult(
-        caulk_version="0.8.1",
+        caulk_version="0.9.0",
         target_path=str(tmp_path),
         findings=findings,
         summary=ScanSummary(files_scanned=2, total_findings=2),
@@ -719,3 +719,54 @@ def test_agent_anchor_and_path_redaction_keeps_finding_id_stable(tmp_path: Path)
     # finding_id must stay identical to pre-redaction anchored id
     sec_out_ids = {af["finding_id"] for af in parsed["findings"] if af["category"] == "SECRET"}
     assert sec_out_ids == {fid for _, fid in expected_ids}
+
+
+def test_agent_summary_pluralisation(tmp_path: Path) -> None:
+    """Static summary uses singular '1 finding' for 1 visible finding and plural 'findings' for 0 or 2+."""
+    from caulk.reporting.agent import _build_static_summary
+
+    base_counts = {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "info": 0,
+        "suppressed_by_baseline": 0,
+        "inline_suppressions": 0,
+    }
+    s0 = _build_static_summary(
+        counts=base_counts, include_low=False, whole_repo_inspected=True, scope_fully_inspected=True
+    )
+    assert s0.startswith("0 findings in scope;")
+
+    c1 = {**base_counts, "high": 1}
+    s1 = _build_static_summary(
+        counts=c1, include_low=False, whole_repo_inspected=True, scope_fully_inspected=True
+    )
+    assert s1.startswith("1 finding in scope (1 HIGH);")
+
+    c2 = {**base_counts, "high": 1, "medium": 1}
+    s2 = _build_static_summary(
+        counts=c2, include_low=False, whole_repo_inspected=True, scope_fully_inspected=True
+    )
+    assert s2.startswith("2 findings in scope (1 HIGH, 1 MEDIUM);")
+
+
+def test_agent_schema_command_and_resource() -> None:
+    """Packaged JSON Schema is reachable via caulk-security schema and importlib.resources."""
+    from typer.testing import CliRunner
+
+    from caulk.cli import app
+    from caulk.reporting.agent import get_agent_schema_json
+
+    raw = get_agent_schema_json("1.0")
+    schema = json.loads(raw)
+    assert schema["$schema"].startswith("https://json-schema.org/")
+
+    cli_runner = CliRunner()
+    res = cli_runner.invoke(app, ["schema", "--schema-version", "1.0"])
+    assert res.exit_code == 0
+    assert json.loads(res.stdout) == schema
+
+    res_bad = cli_runner.invoke(app, ["schema", "--schema-version", "9.9"])
+    assert res_bad.exit_code == 2

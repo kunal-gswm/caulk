@@ -344,7 +344,7 @@ def test_run_action_clean_fixture(fixtures_dir: Path, tmp_path: Path):
     report_path = Path(report_line.split("=", 1)[1])
     assert report_path.exists()
     report_data = json.loads(report_path.read_text(encoding="utf-8"))
-    assert report_data["caulk_version"] == "0.8.1"
+    assert report_data["caulk_version"] == "0.9.0"
     assert report_data["summary"]["total_findings"] == 0
 
 

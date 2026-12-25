@@ -7,15 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
-
-*Draft `0.9.0` release notes (pre-release prep; version not yet bumped).*
+## [0.9.0] - 2026-12-25
 
 ### Added
-- **Agent Output Format (`--format agent`, Schema `1.0`):** Added `--format agent` with JSON Schema contract (`schemas/agent-output-1.0.schema.json`), `--schema-version` (`1.0`), `--include-low` (default `MEDIUM+`), `--max-findings` (default `100`, pre-truncation `counts`), `scope` / `scope_details` (`mode`, `files_inspected`, `untrusted.{paths,base_ref}`) / `scope_fully_inspected` / `whole_repo_inspected`, `not_checked` / `not_checked_counts`, static `summary`, and static `untrusted_fields_notice` (`docs/agent-guide.md`, `eval/agent_performance.md`).
+- **Agent Output Format (`--format agent`, Schema `1.0`):** Added `--format agent` with packaged JSON Schema (`schemas/agent-output-1.0.schema.json`, reachable via `caulk-security schema` or `importlib.resources`), `--schema-version` (`1.0`), `--include-low` (default `MEDIUM+`), `--max-findings` (default `100`, pre-truncation `counts`), `scope` / `scope_details` (`mode`, `files_inspected`, `untrusted.{paths,base_ref}`) / `scope_fully_inspected` / `whole_repo_inspected`, `not_checked` / `not_checked_counts`, static `summary`, and static `untrusted_fields_notice` (`docs/agent-guide.md`, `eval/agent_performance.md`).
 - **Anchored `finding_id` & Rule Metadata:** Added deterministic `caulk1:<RULE_ID>:<16-hex>` finding IDs (`src/caulk/finding_id.py`), static `why` / `triage_hints` / `fix_hint` per rule, `caulk-security explain <RULE_ID>`, and `caulk-security rules --format json`.
 - **Scoped Scans (`--files`, `--staged`, `--since <ref>`):** Added path-validated `--files`, Git-index `--staged`, and hardened `--since <ref>` diff scans (with `DEP002` sibling lockfile checking, shallow-clone `merge-base` guard, and `"not verified (out of scope)"` baseline handling).
 - **Output Safety & Universal Redaction:** Isolated all repo/CLI-derived strings inside `untrusted` objects with control/ANSI/OSC 8/bidi/zero-width stripping, length caps (`120`/`512`/`128`), and scan-wide secret-literal redaction (`len >= 12` across all categories' `untrusted` fields, `0` trailing chars), verified against the 8-category RFC §8.1 injection corpus (`docs/threat-model.md`).
+- **Type Marker (`py.typed`):** Added `src/caulk/py.typed` to the wheel.
 
 ### Changed
 - **`SEC005` / `SEC009` Slack Rule Ownership (Behavior Changes):**
@@ -25,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`SAST003` Non-Constant `eval`/`exec`/`compile` Advisories:** Non-constant arguments passed to `eval()`, `exec()`, or `compile()` (including `builtins` aliases) are now flagged at `MEDIUM` severity as dangerous-pattern advisories, not confirmed vulnerabilities (`CRITICAL` when tainted by untrusted web or `argv` input; downgraded to `LOW` in test/fixture/example/doc paths, and in `lib/`/`libs/` vendored directories for non-tainted advisories only). Static constants, `ast.literal_eval()`, and module-rebound `eval`/`exec`/`compile` names remain unflagged, and nested `exec(compile(...))` expressions emit a single finding. *(Not independently evaluated.)*
 
 ### Known limitations
+- **Strict PR mode deferred to `0.10`:** Path-downgraded tokens in `tests/`/`docs/` are not escalated in PRs in `0.9.0` (`eval/strict_pr_upper_bound.md`, `docs/rfc/agent-output-schema.md`).
 - **`SEC007` Variable-Name Allowlist:** Provider-named assignments without an explicit `api_key`/`auth_token`/`secret_key`-style suffix (e.g., `SLACK_TOKEN = "..."`) and bare `SECRET = "..."` / `TOKEN = "..."` assignments in code files are not flagged by `SEC007` because `is_sensitive_credential_name(..., include_generic=False)` restricts matching to the credential-suffix allowlist. `.env` files behave differently (`SEC008` fires), and everything that does fire (`SEC007`, `SEC008`) is `MEDIUM` severity.
 
 ---
