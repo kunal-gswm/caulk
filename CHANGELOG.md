@@ -7,9 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [0.9.0] - YYYY-MM-DD
-
-*Release prep (`YYYY-MM-DD` date placeholder to be set at tagging).*
+## [0.9.0] - 2026-12-25
 
 ### Added
 - **Agent Output Format (`--format agent`, Schema `1.0`):** Added `--format agent` with packaged JSON Schema (`schemas/agent-output-1.0.schema.json`, reachable via `caulk-security schema` or `importlib.resources`), `--schema-version` (`1.0`), `--include-low` (default `MEDIUM+`), `--max-findings` (default `100`, pre-truncation `counts`), `scope` / `scope_details` (`mode`, `files_inspected`, `untrusted.{paths,base_ref}`) / `scope_fully_inspected` / `whole_repo_inspected`, `not_checked` / `not_checked_counts`, static `summary`, and static `untrusted_fields_notice` (`docs/agent-guide.md`, `eval/agent_performance.md`).

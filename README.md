@@ -162,7 +162,7 @@ repos:
 
 ### Agent Integration (`--format agent` & `AGENTS.md` Snippet)
 
-For AI coding agents (requires `caulk-security >= 0.9.0`), use `--format agent` (schema `1.0`), `caulk-security explain <RULE_ID>`, `caulk-security schema`, and scoped scans (`--staged`, `--since <base>`, `--files`). Full instructions and output-completeness rules are in [docs/agent-guide.md](docs/agent-guide.md) (with 35-repo payload and latency benchmarks in [eval/agent_performance.md](eval/agent_performance.md)).
+For AI coding agents (requires `caulk-security >= 0.9.0`), use `--format agent` (schema `1.0`), `caulk-security explain <RULE_ID>` (covers all **52** rule IDs, including `DEP003`, `WEB001`–`WEB022`, and `LOG001`–`LOG007`), `caulk-security rules --format json` (lists the **22** offline code-scan rules only, excluding `DEP003`, `WEB*`, and `LOG*`), `caulk-security schema`, and scoped scans (`--staged`, `--since <base>`, `--files`). Full instructions and output-completeness rules are in [docs/agent-guide.md](docs/agent-guide.md) (with 35-repo payload and latency benchmarks in [eval/agent_performance.md](eval/agent_performance.md)).
 
 Paste this snippet into your repository's `AGENTS.md`:
 

@@ -96,6 +96,7 @@ Every `--format agent` payload is a single JSON object validated against the pac
   caulk-security explain <RULE_ID>
   ```
   for full remediation details.
+  - **Note on `rules` vs `explain`:** `caulk-security rules --format json` lists only the **22 offline code-scan rules** (`CFG001`–`CFG004`, `DEP001`–`DEP002`, `NPM001`–`NPM003`, `SAST001`–`SAST004`, `SEC001`–`SEC009`). It does **not** list `DEP003` (opt-in `--check-vulns`), `WEB001`–`WEB022` (`caulk-security web scan`), or `LOG001`–`LOG007` (`caulk-security logs analyze`); use `caulk-security explain <RULE_ID>` for any of the **52** rule IDs across all families.
 - **Typical false-alarm sources (from evaluation):**
   - Test fixtures, sample configs, mock tokens, and documentation examples (many are already calibrated to `LOW` or `MEDIUM`, but `SAST004` `yaml.load` or `CFG001`/`CFG002` in non-standard paths can still surface at `HIGH`).
   - Never dismiss a finding solely because it looks inconvenient; verify whether the value or sink is reachable in production code or represents a real credential.
