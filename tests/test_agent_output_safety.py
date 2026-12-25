@@ -20,6 +20,7 @@ from caulk.reporting.agent import (
     MAX_EVIDENCE_CHARS,
     MAX_PATH_CHARS,
     MAX_REF_CHARS,
+    UNTRUSTED_FIELDS_NOTICE,
     validate_agent_output,
 )
 from caulk.rule_metadata import ALL_RULE_METADATA
@@ -184,6 +185,8 @@ def test_agent_structural_audit_no_untrusted_strings_outside_untrusted(tmp_path:
                 assert val == "1.0"
             elif jpath == "$.caulk_version":
                 assert val == __version__
+            elif jpath == "$.untrusted_fields_notice":
+                assert val == UNTRUSTED_FIELDS_NOTICE
             elif jpath == "$.scope":
                 assert val in ("full", "partial")
             elif jpath == "$.scope_details.mode":
