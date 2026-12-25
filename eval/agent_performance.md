@@ -21,7 +21,7 @@ Measured across the **35 holdout repositories** (`eval/head_to_head_repos.md` + 
 | `--format agent --include-low` (`max_findings=100`) | 2,028,264 B | 57,950 B | 39,614 B | 141,505 B |
 | `--format json` (untruncated baseline) | 4,629,553 B | 132,273 B | 33,724 B | 796,280 B |
 
-Default `--format agent` reduces total payload size across the 35 repositories by **`82.6%`** compared to `--format json` (`804,824 B` vs `4,629,553 B`).
+Default `--format agent` reduces total payload size across the 35 repositories by **`82.6%`** compared to `--format json` (`804,824 B` vs `4,629,553 B`). Note that `--format agent` caps findings (`max_findings=100`) and omits `LOW`/`INFO` findings by default, so this reduction is **information dropped, not compression**.
 
 ## 3. Scoped (`--files`) vs. Full Scan Timing (5 Repos, `ubuntu-latest`)
 
